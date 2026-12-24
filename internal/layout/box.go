@@ -850,7 +850,23 @@ func (b *builder) options(n *html.Node, f *Field) {
 	if selected < 0 {
 		selected = 0
 	}
-	if len(f.Options) > 0 {
-		f.Value = f.Options[selected].Value
+	if len(f.Options) == 0 {
+		return
 	}
+	// An option without a value stands for "nothing selected". DocuSign prints
+	// such an option onto the page, below the field, so none may be left.
+	var kept []Option
+	for i, o := range f.Options {
+		if o.Value == "" {
+			if f.Required {
+				continue // not a valid choice
+			}
+			o.Value = o.Label
+		}
+		if i == selected {
+			f.Value = o.Value
+		}
+		kept = append(kept, o)
+	}
+	f.Options = kept
 }

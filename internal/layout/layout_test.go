@@ -266,6 +266,23 @@ func TestFields(t *testing.T) {
 	}
 }
 
+func TestOptionsWithoutValue(t *testing.T) {
+	const options = `<option value="">Choose</option><option value="1">One</option></select>`
+	doc := render(t, `<select name="a">`+options+`<select name="b" required>`+options)
+	for _, op := range doc.Pages[0] {
+		if op.Kind != OpField {
+			continue
+		}
+		f := op.Field
+		if f.Name == "a" && (f.Value != "Choose" || len(f.Options) != 2 || f.Options[0].Value != "Choose") {
+			t.Errorf("optional: %+v", f)
+		}
+		if f.Name == "b" && (f.Value != "" || len(f.Options) != 1) {
+			t.Errorf("required: %+v", f)
+		}
+	}
+}
+
 func TestProblemsAreReported(t *testing.T) {
 	for src, want := range map[string]string{
 		`<p style="float:left">x`:                               `property "float" is not supported`,

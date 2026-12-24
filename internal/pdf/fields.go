@@ -354,7 +354,7 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 			return 0, fmt.Errorf("the value has %d characters, more than maxlength=%d", n, fd.MaxLength)
 		}
 	}
-	if fd.Value != "" || fd.Type == layout.FieldSelect {
+	if fd.Value != "" {
 		d["V"] = text(fd.Value)
 		d["DV"] = text(fd.Value)
 	}
