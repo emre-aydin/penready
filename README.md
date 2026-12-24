@@ -24,6 +24,11 @@ func orderForm(w io.Writer, html io.Reader) error {
 cannot leave it. `Convert` is safe for concurrent use and writes nothing if the HTML has problems. In that case it
 returns a `*penready.Error` that lists all of them.
 
+> [!WARNING]
+> Do not convert HTML from people you do not trust. penready does not limit the size of the input, the number of pages or
+> the time and memory it needs, so a hostile document can overload your application. It can also show any image in
+> `Files`. Data that you insert into your own templates must be escaped, for example with `html/template`.
+
 [examples](examples) has a quote and an order form to start from.
 
 ## Forms
