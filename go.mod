@@ -1,6 +1,6 @@
 module github.com/emre-aydin/penready
 
-go 1.26.0
+go 1.27.5
 
 require (
 	codeberg.org/go-pdf/fpdf v0.12.0
