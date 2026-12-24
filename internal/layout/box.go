@@ -121,7 +121,7 @@ func (p *problems) add(format string, args ...any) {
 const userAgentCSS = `
 html, body, div, p, section, article, header, footer, main, nav, aside, address, form, fieldset, legend,
 blockquote, dl, dt, dd, h1, h2, h3, h4, h5, h6, ul, ol, pre, hr, figure, figcaption { display: block }
-head, style, title, meta, link { display: none }
+head, style, title, meta, link, [hidden] { display: none }
 li { display: list-item }
 p, blockquote, ul, ol, dl, pre, figure { margin-top: 1em; margin-bottom: 1em }
 ul ul, ul ol, ol ul, ol ol { margin-top: 0; margin-bottom: 0 }
@@ -187,6 +187,8 @@ type rule struct {
 type Source struct {
 	Root  *html.Node
 	Files fs.FS // images and style sheets, may be nil
+	// Problems were found before and are reported together with new ones.
+	Problems []string
 }
 
 type builder struct {
@@ -263,6 +265,7 @@ func (b *builder) addSheet(src string, origin int) {
 // scan collects style sheets, labels and document properties.
 func (b *builder) scan(n *html.Node) {
 	if n.Type == html.ElementNode {
+		b.checkAttrs(n)
 		switch n.Data {
 		case "html":
 			b.lang = attr(n, "lang")
@@ -428,11 +431,6 @@ func (b *builder) build(n *html.Node, parent *Style, href string) *box {
 	if !allowedTags[n.Data] {
 		b.problems.add("element <%s> is not supported", n.Data)
 		return nil
-	}
-	for _, a := range []string{"bgcolor", "align", "valign", "cellpadding", "cellspacing", "border"} {
-		if _, ok := lookup(n, a); ok {
-			b.problems.add("attribute %q on <%s> is not supported, use CSS", a, n.Data)
-		}
 	}
 	style := b.styleFor(n, parent)
 	if style.Display == "none" {

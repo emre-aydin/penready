@@ -268,31 +268,45 @@ func TestFields(t *testing.T) {
 
 func TestProblemsAreReported(t *testing.T) {
 	for src, want := range map[string]string{
-		`<p style="float:left">x`:                            `property "float" is not supported`,
-		`<style>.unused { position: absolute }</style>x`:     `property "position"`,
-		`<p style="display:grid">x`:                          "display: grid",
-		`<script>1</script>x`:                                "JavaScript",
-		`<video></video>`:                                    "<video>",
-		`<input>`:                                            "needs a name",
-		`<input name="a"><input name="a">`:                   "more than once",
-		`<input name="a.b">`:                                 "dot",
-		`<input type="file" name="a">`:                       `type="file"`,
-		`<input type="password" name="a" value="s">`:         "password",
-		`<input type=radio name=a><input type=radio name=a>`: "more than once",
-		`<img src="https://example.com/a.png">`:              "remote",
-		`<img src="missing.png">`:                            "missing.png",
-		`<table><tr><td rowspan="2">x</table>`:               "rowspan",
-		`<span style="padding:1px">x</span>`:                 "inline-block",
-		`<p style="font-family:Nope">x`:                      `font "Nope" is not available`,
-		`<p>漢</p>`:                                           "has no character",
-		`<p>שלום</p>`:                                        "script",
-		`<a href="#nope">x</a>`:                              "no target",
-		`<span data-page-number></span>`:                     "page numbers",
-		`<div data-page-footer><input name="a"></div>x`:      "repeated",
-		`<table bgcolor="red"><tr><td>x</table>`:             "use CSS",
-		`<style>@page { size: 10px }</style>x`:               "@page size",
-		`<div data-signature="s">text</div>`:                 "must be empty",
-		`<style>p { width: 5 }</style>x`:                     "needs a unit",
+		`<p style="float:left">x`:                               `property "float" is not supported`,
+		`<style>.unused { position: absolute }</style>x`:        `property "position"`,
+		`<p style="display:grid">x`:                             "display: grid",
+		`<script>1</script>x`:                                   "JavaScript",
+		`<video></video>`:                                       "<video>",
+		`<input>`:                                               "needs a name",
+		`<input name="a"><input name="a">`:                      "more than once",
+		`<input name="a.b">`:                                    "dot",
+		`<input type="file" name="a">`:                          `type="file"`,
+		`<input type="password" name="a" value="s">`:            "password",
+		`<input type=radio name=a><input type=radio name=a>`:    "more than once",
+		`<img src="https://example.com/a.png">`:                 "remote",
+		`<img src="missing.png">`:                               "missing.png",
+		`<table><tr><td rowspan="2">x</table>`:                  "rowspan",
+		`<span style="padding:1px">x</span>`:                    "inline-block",
+		`<p style="font-family:Nope">x`:                         `font "Nope" is not available`,
+		`<p>漢</p>`:                                              "has no character",
+		`<p>שלום</p>`:                                           "script",
+		`<a href="#nope">x</a>`:                                 "no target",
+		`<span data-page-number></span>`:                        "page numbers",
+		`<div data-page-footer><input name="a"></div>x`:         "repeated",
+		`<table bgcolor="red"><tr><td>x</table>`:                "use CSS",
+		`<style>@page { size: 10px }</style>x`:                  "@page size",
+		`<div data-signature="s">text</div>`:                    "must be empty",
+		`<p foo="1">x`:                                          `attribute "foo" on <p>`,
+		`<p onclick="x()">x`:                                    `"onclick"`,
+		`<div data-signatur="s"></div>x`:                        `did you mean "data-signature"`,
+		`<div data-singature="s"></div>x`:                       `did you mean "data-signature"`,
+		`<div data-sign="s"></div>x`:                            `unknown attribute "data-sign"`,
+		`<div data-page-num></div>x`:                            `unknown attribute "data-page-num"`,
+		`<p data-anchor="/a/">x`:                                "data-anchor on <p> has no effect",
+		`<input name="a" pattern="x+">`:                         `"pattern"`,
+		`<select name=s><option disabled>x</select>`:            `"disabled" on <option>`,
+		`<style media="screen">p{}</style>x`:                    "media=",
+		`<p dir="rtl">x`:                                        `"dir"`,
+		`<p style="width:900pt;text-align:right">wide`:          `text "wide" runs off the right edge`,
+		`<div style="width:900pt;border:1pt solid red">x</div>`: "border or background runs off the right",
+		`<div data-signature="s" style="width:900pt"></div>`:    `field "s" runs off the right`,
+		`<style>p { width: 5 }</style>x`:                        "needs a unit",
 	} {
 		_, err := try(t, src)
 		var e *Error
@@ -304,5 +318,13 @@ func TestProblemsAreReported(t *testing.T) {
 	var e *Error
 	if !errors.As(err, &e) || len(e.Problems) != 3 {
 		t.Errorf("want all 3 problems, got %v", err)
+	}
+}
+
+func TestHarmlessAttributes(t *testing.T) {
+	doc := render(t, `<p class="a" lang="en" aria-hidden="true" data-id="1" data-author="x" data-pages="2" dir="ltr">x</p>
+		<p hidden>secret</p><form action="/x" method="post"><input name="a" type="email" placeholder="p" autocomplete="off"></form>`)
+	if count(doc, 0, func(op Op) bool { return op.Text == "secret" }) > 0 {
+		t.Error("hidden content is shown")
 	}
 }

@@ -120,6 +120,9 @@ func findTag(n *html.Node, tag string) *html.Node {
 // an *Error that lists all problems.
 func Layout(src Source, set *fonts.Set) (*Document, error) {
 	p := &problems{}
+	for _, msg := range src.Problems {
+		p.add("%s", msg)
+	}
 	b := &builder{
 		files: src.Files, problems: p, labels: map[string]string{}, names: map[string]FieldType{}, radios: map[string]bool{},
 		images: map[string]*Image{}, rootSize: 12,
@@ -190,6 +193,7 @@ func Layout(src Source, set *fonts.Set) (*Document, error) {
 		}
 	}
 	checkLinks(doc, p)
+	checkBounds(doc, p)
 	if len(p.list) > 0 {
 		return nil, &Error{p.list}
 	}
@@ -210,6 +214,57 @@ func checkLinks(doc *Document, p *problems) {
 			if id, ok := strings.CutPrefix(op.Ref, "#"); ok && op.Kind == OpLink && !targets[id] {
 				p.add("link to %q has no target", op.Ref)
 			}
+		}
+	}
+}
+
+// checkBounds reports content that would be cut off at the edge of the paper.
+func checkBounds(doc *Document, p *problems) {
+	const tolerance = 0.5
+	for i, ops := range doc.Pages {
+		boxes, other := "", false
+		for _, op := range ops {
+			x0, y0, x1, y1 := op.X, op.Y, op.X+op.W, op.Y+op.H
+			what := "a box, border or background"
+			switch op.Kind {
+			case OpText:
+				if strings.TrimSpace(op.Text) == "" {
+					continue
+				}
+				y0, y1 = op.Y-op.Size*op.Face.Ascent, op.Y+op.Size*op.Face.Descent
+				what = fmt.Sprintf("the text %q", shorten(collapse(op.Text)))
+			case OpImage:
+				what = "an image"
+			case OpField:
+				what = fmt.Sprintf("the field %q", op.Field.Name)
+			case OpRect:
+			default:
+				continue
+			}
+			var edge string
+			switch {
+			case x0 < -tolerance:
+				edge = "left"
+			case x1 > doc.Width+tolerance:
+				edge = "right"
+			case y0 < -tolerance:
+				edge = "top"
+			case y1 > doc.Height+tolerance:
+				edge = "bottom"
+			default:
+				continue
+			}
+			msg := fmt.Sprintf("page %d: %s runs off the %s edge of the page", i+1, what, edge)
+			if op.Kind == OpRect {
+				boxes = msg
+				continue
+			}
+			other = true
+			p.add("%s", msg)
+		}
+		// Boxes have no name, so mention them only if nothing else is wrong.
+		if boxes != "" && !other {
+			p.add("%s", boxes)
 		}
 	}
 }

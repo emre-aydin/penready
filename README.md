@@ -60,8 +60,19 @@ There are two ways for an e-signature platform to find the place to sign:
 
 ## Supported HTML and CSS
 
-penready is made for templates that you control. It does not guess: anything it does not support is an error, and all
-problems are listed at once.
+penready is made for templates that you control. It is strict, because a contract with a missing field or a cut-off
+sentence is worse than an error. It reports all problems it finds together, among them:
+
+- elements, attributes and CSS it does not support, including misspelled ones such as `data-signatur`
+- broken markup that a browser would silently repair: unclosed or wrongly nested tags, unclosed comments, content in the
+  wrong part of a table (end tags that HTML allows to leave out, such as `</li>`, are fine)
+- content that runs off the edge of the page
+- fields without a unique name, missing images, links without a target, and characters that the font does not have
+
+Your own `data-*` attributes and those that only matter in a browser, such as `aria-*` or `autocomplete`, are ignored.
+Penready does not check whether field values make sense, for example whether the value of an `email` field is an address.
+
+What it supports:
 
 - **HTML:** headings, paragraphs, lists, tables with `colspan`, images (PNG, JPEG, GIF), links, form controls, and the
   usual inline elements. No scripts.

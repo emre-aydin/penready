@@ -3,6 +3,7 @@ package penready
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -197,6 +198,14 @@ func TestFileSystems(t *testing.T) {
 	}
 }
 
+func TestAllProblemsAreReported(t *testing.T) {
+	err := Convert(io.Discard, strings.NewReader("<p foo=1>y</p><b>x\n<video></video>"), Options{})
+	var e *Error
+	if !errors.As(err, &e) || len(e.Problems) != 3 || !strings.HasPrefix(e.Problems[0], "html: line 1") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestConcurrentUse(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
@@ -225,6 +234,7 @@ func FuzzConvert(f *testing.F) {
 	f.Add(`<style>p{margin:1em auto;width:50%}</style><p>a<br><b>b</b></p><div style="display:flex">x<p>y</div>`)
 	f.Add(`<div style="display:inline-block;max-width:0">long words</div><select name=s><option>1</select><pre>a	b</pre>`)
 	f.Add(`<table style="border-collapse:collapse"><thead><tr><th>h</thead><tr style="height:900pt"><td>x</table>`)
+	f.Add("<A\x00>")
 	f.Fuzz(func(t *testing.T, src string) {
 		if strings.Contains(src, "src") || strings.Contains(src, "link") {
 			return // no file access

@@ -18,6 +18,7 @@ import (
 
 	"github.com/emre-aydin/penready/internal/fonts"
 	"github.com/emre-aydin/penready/internal/layout"
+	"github.com/emre-aydin/penready/internal/markup"
 	"github.com/emre-aydin/penready/internal/pdf"
 )
 
@@ -63,7 +64,9 @@ func Convert(w io.Writer, r io.Reader, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("html: %w", err)
 	}
-	doc, err := layout.Layout(layout.Source{Root: root, Files: opts.Files}, set)
+	doc, err := layout.Layout(layout.Source{
+		Root: root, Files: opts.Files, Problems: markup.Check(src, root),
+	}, set)
 	var problems *layout.Error
 	if errors.As(err, &problems) {
 		return &Error{Problems: problems.Problems}
