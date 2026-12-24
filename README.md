@@ -1,0 +1,107 @@
+# penready
+
+Converts HTML into PDF files that are ready for the pen: form controls become fillable PDF fields, and signature
+placeholders become signature fields. Pure Go, no browser needed.
+
+```bash
+go get github.com/emre-aydin/penready
+```
+
+```go
+//go:embed templates
+var templates embed.FS
+
+func orderForm(w io.Writer, html io.Reader) error {
+	files, err := fs.Sub(templates, "templates")
+	if err != nil {
+		return err
+	}
+	return penready.Convert(w, html, penready.Options{Files: files})
+}
+```
+
+`Files` holds the images and style sheets that the HTML refers to; use `os.DirFS(dir)` for a directory on disk. References
+cannot leave it. `Convert` is safe for concurrent use and writes nothing if the HTML has problems. In that case it
+returns a `*penready.Error` that lists all of them.
+
+[examples](examples) has a quote and an order form to start from.
+
+## Forms
+
+| HTML | PDF |
+|---|---|
+| `<input type="text">`, also `email`, `tel`, `url`, `number`, `date`, `password` | text field |
+| `<textarea>` | text field with several lines |
+| `<input type="checkbox">`, `<input type="radio">` | check box, radio buttons |
+| `<select>` | drop-down list |
+| any element with `data-signature="name"` | empty signature field |
+
+- Every field needs a unique `name`; radio buttons of a group share one.
+- `value`, `checked`, `selected`, `required`, `readonly`, `disabled` and `maxlength` work as in HTML. The label of a
+  field becomes its tooltip.
+- A ticked check box has the PDF value `Yes`; its HTML `value` becomes the export value.
+- `number`, `date` and `email` fields accept any text, because PDF has no equivalent without JavaScript.
+- Text in fields is limited to Western European, Turkish, Polish and most Czech letters.
+
+## Signatures
+
+```html
+<div data-signature="customer" data-anchor="/sign-customer/"></div>
+```
+
+The placeholder must be empty. Set its size with `width` and `height`.
+
+There are two ways for an e-signature platform to find the place to sign:
+
+- **Signature field.** DocuSign converts it to a signing tab if PDF field transformation is turned on
+  (`transformPdfFields` in the API).
+- **Anchor text.** `data-anchor` adds tiny white text at the lower left of the field. Use a different one for each
+  signer and refer to it as the anchor string of a tab. It also works on form controls, for example for the date.
+
+## Supported HTML and CSS
+
+penready is made for templates that you control. It does not guess: anything it does not support is an error, and all
+problems are listed at once.
+
+- **HTML:** headings, paragraphs, lists, tables with `colspan`, images (PNG, JPEG, GIF), links, form controls, and the
+  usual inline elements. No scripts.
+- **Text:** `color`, `font-*`, `line-height`, `text-align`, `text-decoration`, `text-transform`, `white-space`,
+  `vertical-align`, `list-style-type`
+- **Boxes:** `margin`, `padding`, solid `border`, `background-color`, `width`, `height`, their `min-` and `max-width`
+  variants, `box-sizing`, `display`
+- **Flexbox:** one row, with `gap`, `flex`, `justify-content` and `align-items`
+- **Tables:** `border-collapse`, `border-spacing`, repeated `<thead>`
+- **Pages:** `@page { size; margin }`, `break-before`, `break-after`, `break-inside`
+
+Not supported: grid, floats, positioning, `rowspan`, wrapping flex rows, rounded corners, `calc()`, variables, SVG, and
+scripts that need shaping such as Arabic or Hindi. Images and style sheets must be local files or data URIs; nothing is
+loaded from the network.
+
+An element with `data-page-header` or `data-page-footer` is repeated on every page. Inside of it, use
+`<span data-page-number></span>` and `<span data-page-count></span>`.
+
+## Fonts
+
+The [Go fonts](https://go.dev/blog/go-fonts) are built in as `sans-serif` and `monospace`. Add your own TrueType fonts
+with `Options.Fonts` and use them by family name.
+
+## Command line
+
+A small command wraps the library, which is handy for trying out templates:
+
+```bash
+go run github.com/emre-aydin/penready/cmd/penready@latest agreement.html -o agreement.pdf
+```
+
+`--fonts DIR` adds fonts, and `--help` lists all options.
+
+## Development
+
+```bash
+go test ./...
+go test -fuzz FuzzConvert -fuzztime 60s .
+```
+
+`internal/css` parses style sheets, `internal/layout` turns HTML into positioned drawing operations, and `internal/pdf`
+writes them with [fpdf](https://codeberg.org/go-pdf/fpdf) and adds the fields with
+[pdfcpu](https://github.com/pdfcpu/pdfcpu).

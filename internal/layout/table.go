@@ -1,0 +1,371 @@
+package layout
+
+import (
+	"math"
+
+	"github.com/emre-aydin/penready/internal/css"
+)
+
+type tableRow struct {
+	box, group *box
+	cells      []*box
+	cols       []int // first column of each cell
+	head       bool
+}
+
+type table struct {
+	rows []tableRow
+	cols int
+}
+
+// table collects the rows in display order and resolves collapsed borders.
+func (e *engine) table(b *box) *table {
+	t := &table{}
+	var head, body, foot []tableRow
+	addRow := func(dst *[]tableRow, r, group *box) {
+		row := tableRow{box: r, group: group, head: group != nil && group.style.Display == "table-header-group"}
+		col := 0
+		for _, c := range r.children {
+			row.cells = append(row.cells, c)
+			row.cols = append(row.cols, col)
+			col += c.colspan
+		}
+		t.cols = max(t.cols, col)
+		*dst = append(*dst, row)
+	}
+	for _, c := range b.children {
+		if c.kind == kindRow {
+			addRow(&body, c, nil)
+			continue
+		}
+		dst := &body
+		switch c.style.Display {
+		case "table-header-group":
+			dst = &head
+		case "table-footer-group":
+			dst = &foot
+		}
+		for _, r := range c.children {
+			addRow(dst, r, c)
+		}
+	}
+	t.rows = append(append(head, body...), foot...)
+	if b.style.Collapse {
+		if _, done := e.borders[b]; !done {
+			e.collapseBorders(b, t)
+		}
+	}
+	return t
+}
+
+func wider(a, b Border) Border {
+	if b.Width > a.Width {
+		return b
+	}
+	return a
+}
+
+// collapseBorders gives every border between two cells to only one of them:
+// to the cell on the left, or to the cell above.
+func (e *engine) collapseBorders(b *box, t *table) {
+	outer := b.style.Border
+	e.borders[b] = [4]Border{}
+	grid := make([][]*box, len(t.rows))
+	for r, row := range t.rows {
+		grid[r] = make([]*box, t.cols)
+		for i, c := range row.cells {
+			for k := range c.colspan {
+				grid[r][row.cols[i]+k] = c
+			}
+		}
+	}
+	for r, row := range t.rows {
+		for i, c := range row.cells {
+			res := c.style.Border
+			first, next := row.cols[i], row.cols[i]+c.colspan
+			if first == 0 {
+				res[left] = wider(res[left], outer[left])
+			} else {
+				res[left] = Border{}
+			}
+			if next >= t.cols {
+				res[right] = wider(res[right], outer[right])
+			} else if n := grid[r][next]; n != nil {
+				res[right] = wider(res[right], n.style.Border[left])
+			}
+			if r == 0 {
+				res[top] = wider(res[top], outer[top])
+			} else {
+				res[top] = Border{}
+				// The row above may be shorter than this one.
+				if grid[r-1][first] == nil {
+					res[top] = c.style.Border[top]
+				}
+			}
+			if r == len(t.rows)-1 {
+				res[bottom] = wider(res[bottom], outer[bottom])
+			} else {
+				for col := first; col < next; col++ {
+					if n := grid[r+1][col]; n != nil {
+						res[bottom] = wider(res[bottom], n.style.Border[top])
+					}
+				}
+			}
+			e.borders[c] = res
+		}
+	}
+}
+
+func (b *box) spacing() float64 {
+	if b.style.Collapse {
+		return 0
+	}
+	return b.style.BorderSpacing
+}
+
+type column struct {
+	lo, hi  float64
+	fixed   float64 // points, 0 if not set
+	percent float64 // 0 if not set
+}
+
+func (e *engine) columns(b *box, t *table) []column {
+	cols := make([]column, t.cols)
+	gap := b.spacing()
+	for pass := 0; pass < 2; pass++ { // cells that span columns come second
+		for _, row := range t.rows {
+			for i, c := range row.cells {
+				if (c.colspan > 1) != (pass == 1) {
+					continue
+				}
+				m := e.minMax(c)
+				span := cols[row.cols[i] : row.cols[i]+c.colspan]
+				if c.colspan == 1 {
+					col := &span[0]
+					col.lo, col.hi = math.Max(col.lo, m[0]), math.Max(col.hi, m[1])
+					if w := c.style.Width; w.Percent {
+						col.percent = math.Max(col.percent, w.Value)
+					} else if !w.Auto {
+						col.fixed = math.Max(col.fixed, m[1])
+					}
+					continue
+				}
+				var lo, hi float64
+				for _, col := range span {
+					lo, hi = lo+col.lo, hi+col.hi
+				}
+				inner := gap * float64(c.colspan-1)
+				for k := range span {
+					share := 1 / float64(c.colspan)
+					if hi > 0 {
+						share = span[k].hi / hi
+					}
+					span[k].lo += math.Max(0, m[0]-inner-lo) * share
+					span[k].hi += math.Max(0, m[1]-inner-hi) * share
+				}
+			}
+		}
+	}
+	for i := range cols {
+		cols[i].hi = math.Max(cols[i].hi, cols[i].lo)
+	}
+	return cols
+}
+
+func (e *engine) tableMinMax(b *box) (lo, hi float64) {
+	t := e.table(b)
+	for _, c := range e.columns(b, t) {
+		lo, hi = lo+c.lo, hi+c.hi
+	}
+	gaps := b.spacing() * float64(t.cols+1)
+	return lo + gaps, hi + gaps
+}
+
+func distribute(cols []column, w float64) []float64 {
+	ws := make([]float64, len(cols))
+	rest := w
+	var lo, hi float64
+	for i, c := range cols {
+		switch {
+		case c.percent > 0:
+			ws[i] = math.Max(c.lo, w*c.percent/100)
+		case c.fixed > 0:
+			ws[i] = math.Max(c.lo, c.fixed)
+		default:
+			lo, hi = lo+c.lo, hi+c.hi
+			continue
+		}
+		rest -= ws[i]
+	}
+	var sum float64
+	for i, c := range cols {
+		if c.percent == 0 && c.fixed == 0 {
+			switch {
+			case rest >= hi && hi > 0:
+				ws[i] = c.hi * rest / hi
+			case hi == 0:
+				ws[i] = 0
+			case rest > lo && hi > lo:
+				ws[i] = c.lo + (c.hi-c.lo)*(rest-lo)/(hi-lo)
+			default:
+				ws[i] = c.lo
+			}
+		}
+		sum += ws[i]
+	}
+	// Too narrow even for the minimum, or nothing to stretch: scale.
+	if sum > 0 && math.Abs(sum-w) > eps {
+		for i := range ws {
+			ws[i] *= w / sum
+		}
+	}
+	return ws
+}
+
+func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
+	t := e.table(b)
+	if t.cols == 0 {
+		return y
+	}
+	gap := b.spacing()
+	ws := distribute(e.columns(b, t), math.Max(1, w-gap*float64(t.cols+1)))
+	xs := make([]float64, t.cols+1)
+	xs[0] = x + gap
+	for i, cw := range ws {
+		xs[i+1] = xs[i] + cw + gap
+	}
+	type geometry struct {
+		xs, ws []float64
+		h      float64
+	}
+	geo := make([]geometry, len(t.rows))
+	var headH float64
+	heads := 0
+	for r, row := range t.rows {
+		g := &geo[r]
+		for i, c := range row.cells {
+			cw := xs[row.cols[i]+c.colspan] - xs[row.cols[i]] - gap
+			g.xs = append(g.xs, xs[row.cols[i]])
+			g.ws = append(g.ws, cw)
+			g.h = math.Max(g.h, e.measure(c, cw).height)
+		}
+		if !row.box.style.Height.Auto {
+			g.h = math.Max(g.h, row.box.style.Height.Value)
+		}
+		if row.head {
+			headH += g.h + gap
+			heads++
+		}
+	}
+	draw := func(r int, y float64) float64 {
+		row, g := t.rows[r], geo[r]
+		bg := row.box.style.Background
+		if bg.Transparent && row.group != nil {
+			bg = row.group.style.Background
+		}
+		at := len(e.ops)
+		if row.box.id != "" {
+			e.ops = append(e.ops, Op{Kind: OpTarget, X: x, Y: y, Ref: row.box.id})
+			at++
+		}
+		e.ops = append(e.ops, Op{Kind: opBox, X: xs[0], Y: y, W: xs[t.cols] - gap - xs[0], Color: bg})
+		under := []int{at}
+		if gap == 0 {
+			// One background for neighbours of the same colour, because
+			// viewers show a thin line between rectangles that only touch.
+			for i := 0; i < len(row.cells); {
+				j := i + 1
+				bg := row.cells[i].style.Background
+				for j < len(row.cells) && row.cells[j].style.Background == bg {
+					j++
+				}
+				if j > i+1 && !bg.Transparent {
+					under = append(under, len(e.ops))
+					e.ops = append(e.ops, Op{Kind: opBox, X: g.xs[i], Y: y, W: g.xs[j-1] + g.ws[j-1] - g.xs[i], Color: bg})
+				}
+				i = j
+			}
+		}
+		end := e.row(row.cells, g.xs, g.ws, y, g.h)
+		for _, i := range under {
+			e.ops[i].H = end - y
+		}
+		return end
+	}
+
+	y += gap
+	for r, row := range t.rows {
+		need := geo[r].h
+		if r == 0 && heads > 0 && len(t.rows) > heads {
+			need = headH + geo[heads].h // keep the header with the first row
+		}
+		if row.box.style.KeepNext && r+1 < len(t.rows) {
+			need += gap + geo[r+1].h
+		}
+		if row.box.style.BreakBefore {
+			y = e.nextPage(y)
+		}
+		missingLine := false
+		if e.paged {
+			before := e.page(y)
+			if need <= e.pageH {
+				y = e.fit(y, need)
+			}
+			if r > 0 && !row.head && (e.page(y) > before || e.offset(y) <= eps) {
+				if heads > 0 && headH < e.pageH/2 {
+					for h := range heads {
+						y = draw(h, y) + gap
+					}
+				} else {
+					missingLine = true
+				}
+			}
+		}
+		at := y
+		y = draw(r, y) + gap
+		if missingLine && b.style.Collapse {
+			// The line above this row was drawn on the previous page.
+			for i, c := range row.cells {
+				if line := c.style.Border[top]; line.line {
+					first := row.cols[i]
+					e.ops = append(e.ops, Op{Kind: OpRect, X: xs[first], Y: at,
+						W: xs[first+c.colspan] - xs[first], H: line.Width, Color: line.Color})
+				}
+			}
+		}
+	}
+	return y
+}
+
+// row lays out the cells of a row, all with the same height.
+func (e *engine) row(cells []*box, xs, ws []float64, y, h float64) float64 {
+	fits := !e.paged || e.offset(y)+h <= e.pageH+eps
+	placed := make([]*box, len(cells))
+	for i, c := range cells {
+		placed[i] = c
+		share := 0.0
+		switch c.style.VAlign {
+		case "middle":
+			share = 0.5
+		case "bottom":
+			share = 1
+		}
+		if share == 0 || !fits {
+			continue
+		}
+		// Align the contents by adding padding above them.
+		style := *c.style
+		style.Height = css.Auto
+		cell := *c
+		cell.style = &style
+		if br, ok := e.borders[c]; ok {
+			e.borders[&cell] = br
+		}
+		if free := h - e.measure(&cell, ws[i]).height; free > eps {
+			style.Padding[top] += free * share
+			delete(e.heights, sizeKey{&cell, ws[i]})
+		}
+		placed[i] = &cell
+	}
+	return e.parallel(placed, xs, ws, y, h, func(*box) string { return "stretch" })
+}

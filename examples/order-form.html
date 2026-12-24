@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dawdle order form Q-1042</title>
+<link rel="stylesheet" href="dawdle.css">
+<style>
+  .form td { width: 50%; border-bottom: none; padding: 0 12pt 8pt 0 }
+  .form label { display: block; font-size: 8.5pt; color: #66708f; margin-bottom: 2pt }
+  input[type=text], input[type=email], input[type=tel], input[type=date], select, textarea { width: 100%; border-color: #b9c1d9; background: #f7f8fc }
+  .options { margin-bottom: 8pt }
+  .sign { break-inside: avoid }
+</style>
+</head>
+<body>
+<footer data-page-footer>
+  <div>Dawdle Ltd · 1 Slow Lane, Snailsworth · dawdle.example</div>
+  <div>Page <span data-page-number></span> of <span data-page-count></span></div>
+</footer>
+
+<div class="top">
+  <img src="dawdle-logo.png">
+  <div>
+    <h1>Order form</h1>
+    <span class="muted">for quote Q-1042</span>
+  </div>
+</div>
+
+<p>Dear Ayşe, thank you for choosing Dawdle. Please check the order, fill in the fields below and sign at the end.
+There is no rush.</p>
+
+<h2>Your order</h2>
+<table>
+  <thead>
+    <tr><th>Product</th><th>Term</th><th class="num">Qty</th><th class="num">Total (EUR)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Dawdle Desk</td><td>12 months</td><td class="num">25</td><td class="num">2,160.00</td></tr>
+    <tr><td>Dawdle Drive</td><td>12 months</td><td class="num">25</td><td class="num">1,200.00</td></tr>
+    <tr><td>Unhurried onboarding</td><td>Once</td><td class="num">1</td><td class="num">750.00</td></tr>
+    <tr class="total"><td colspan="3" class="num">Total</td><td class="num">4,110.00</td></tr>
+  </tbody>
+</table>
+
+<h2>Invoicing</h2>
+<table class="form">
+  <tr>
+    <td><label for="company">Company name</label><input type="text" id="company" name="company" value="Tortoise &amp; Sons" required></td>
+    <td><label for="vat">VAT number, if you have one</label><input type="text" id="vat" name="vat_number" maxlength="20"></td>
+  </tr>
+  <tr>
+    <td><label for="contact">Invoice contact</label><input type="text" id="contact" name="invoice_contact" value="Ayşe Yılmaz" required></td>
+    <td><label for="email">Invoice email</label><input type="email" id="email" name="invoice_email" required></td>
+  </tr>
+  <tr>
+    <td><label for="address">Billing address</label><textarea id="address" name="billing_address" rows="3">12 Shell Street
+35000 İzmir</textarea></td>
+    <td><label for="country">Country</label><select id="country" name="country">
+      <option value="">Please choose</option><option value="DE">Germany</option>
+      <option value="TR" selected>Türkiye</option><option value="GB">United Kingdom</option></select></td>
+  </tr>
+</table>
+
+<h2>Preferences</h2>
+<div class="options">Pay
+  <label><input type="radio" name="billing" value="yearly" checked> once a year</label> &nbsp;
+  <label><input type="radio" name="billing" value="monthly"> every month</label>
+</div>
+<div class="options"><label><input type="checkbox" name="po_required"> We need a purchase order number on the invoice</label></div>
+<div class="options"><label><input type="checkbox" name="newsletter" checked> Send me the very occasional newsletter</label></div>
+
+<div class="sign">
+  <h2>Signature</h2>
+  <p>By signing, I place this order for the company named above and confirm that I am allowed to do so.</p>
+  <table class="form">
+    <tr>
+      <td><label for="signer">Full name</label><input type="text" id="signer" name="signer_name" required></td>
+      <td><label for="date">Date</label><input type="date" id="date" name="signature_date" data-anchor="/date-customer/"></td>
+    </tr>
+    <tr><td colspan="2"><label>Signature</label><div data-signature="customer_signature" data-anchor="/sign-customer/" title="Customer signature"></div></td></tr>
+  </table>
+</div>
+</body>
+</html>

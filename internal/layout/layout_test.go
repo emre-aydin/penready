@@ -1,0 +1,308 @@
+package layout
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+
+	"golang.org/x/net/html"
+
+	"github.com/emre-aydin/penready/internal/css"
+	"github.com/emre-aydin/penready/internal/fonts"
+)
+
+func try(t *testing.T, src string) (*Document, error) {
+	t.Helper()
+	set, err := fonts.NewSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := html.Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Layout(Source{Root: root}, set)
+}
+
+// render uses pages of 200 x 200 points without margins, and lines of 10 points.
+func render(t *testing.T, body string) *Document {
+	t.Helper()
+	doc, err := try(t, `<style>@page { size: 200pt 200pt; margin: 0 } body { font-size: 8pt; line-height: 10pt }
+		p { margin: 0 }</style>`+body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func find(t *testing.T, doc *Document, text string) (page int, op Op) {
+	t.Helper()
+	for i, ops := range doc.Pages {
+		for _, op := range ops {
+			if op.Kind == OpText && strings.Contains(op.Text, text) {
+				return i, op
+			}
+		}
+	}
+	t.Fatalf("text %q not found", text)
+	return 0, Op{}
+}
+
+func count(doc *Document, page int, match func(Op) bool) int {
+	n := 0
+	for _, op := range doc.Pages[page] {
+		if match(op) {
+			n++
+		}
+	}
+	return n
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 0.05 }
+
+func TestMarginsCollapse(t *testing.T) {
+	doc := render(t, `<p style="margin-bottom:20pt">one</p><div><p style="margin-top:30pt">two</p></div><p>three</p>`)
+	_, one := find(t, doc, "one")
+	_, two := find(t, doc, "two")
+	_, three := find(t, doc, "three")
+	if !near(two.Y-one.Y, 40) || !near(three.Y-two.Y, 10) {
+		t.Errorf("distances %.2f and %.2f, want 40 and 10", two.Y-one.Y, three.Y-two.Y)
+	}
+}
+
+func TestLinesStayInsideTheBox(t *testing.T) {
+	doc := render(t, `<p style="width:80pt">`+strings.Repeat("some words and averyveryveryverylongwordwithoutspaces ", 5)+`</p>`)
+	for _, op := range doc.Pages[0] {
+		if op.X+op.W > 80.1 {
+			t.Errorf("%q ends at %.1f", op.Text, op.X+op.W)
+		}
+	}
+}
+
+func TestWhiteSpace(t *testing.T) {
+	doc := render(t, "<p>a <b> b</b>\n c</p><pre>x\n  y</pre>")
+	var got []string
+	for _, op := range doc.Pages[0] {
+		got = append(got, op.Text)
+	}
+	if s := strings.Join(got, "|"); s != "a |b| c|x|  y" {
+		t.Errorf("got %q", s)
+	}
+}
+
+func TestAlignment(t *testing.T) {
+	doc := render(t, `<p style="text-align:right">r</p><p style="text-align:center">c</p>`)
+	_, r := find(t, doc, "r")
+	_, c := find(t, doc, "c")
+	if !near(r.X+r.W, 200) || !near(c.X+c.W/2, 100) {
+		t.Errorf("right edge %.2f, centre %.2f", r.X+r.W, c.X+c.W/2)
+	}
+}
+
+func TestBoxIsSplitAcrossPages(t *testing.T) {
+	doc := render(t, `<div style="border:2pt solid red">`+strings.Repeat("<p>x</p>", 45)+`</div>`)
+	if len(doc.Pages) != 3 {
+		t.Fatalf("got %d pages", len(doc.Pages))
+	}
+	red := css.Color{R: 255}
+	horizontal := func(op Op) bool { return op.Kind == OpRect && op.Color == red && op.W > 100 }
+	for page, want := range []int{1, 0, 1} { // top edge, none, bottom edge
+		if n := count(doc, page, horizontal); n != want {
+			t.Errorf("page %d has %d horizontal borders, want %d", page+1, n, want)
+		}
+		if n := count(doc, page, func(op Op) bool { return op.Kind == OpRect && op.Color == red && op.W < 3 }); n != 2 {
+			t.Errorf("page %d has %d vertical borders", page+1, n)
+		}
+		for _, op := range doc.Pages[page] {
+			if op.Y < -0.05 || op.Y+op.H > 200.05 {
+				t.Errorf("page %d: operation outside of the page: %+v", page+1, op)
+			}
+		}
+	}
+}
+
+func TestTableRowsAreNotSplitAndHeaderRepeats(t *testing.T) {
+	var rows strings.Builder
+	for i := range 20 {
+		fmt.Fprintf(&rows, "<tr><td>row%02da<br>row%02db</td></tr>", i, i)
+	}
+	doc := render(t, `<table><thead><tr><th>Head</th></tr></thead>`+rows.String()+`</table>`)
+	if len(doc.Pages) < 3 {
+		t.Fatalf("got %d pages", len(doc.Pages))
+	}
+	for i := range 20 {
+		a, _ := find(t, doc, fmt.Sprintf("row%02da", i))
+		b, _ := find(t, doc, fmt.Sprintf("row%02db", i))
+		if a != b {
+			t.Errorf("row %d is split between pages %d and %d", i, a+1, b+1)
+		}
+	}
+	for page := range doc.Pages {
+		if n := count(doc, page, func(op Op) bool { return op.Text == "Head" }); n != 1 {
+			t.Errorf("page %d has %d headers", page+1, n)
+		}
+	}
+}
+
+func TestRowHigherThanAPage(t *testing.T) {
+	doc := render(t, `<table><tr><td>`+strings.Repeat("a<br>", 50)+`end</td><td>b</td></tr></table>`)
+	if page, _ := find(t, doc, "end"); page != 2 {
+		t.Errorf("end is on page %d", page+1)
+	}
+}
+
+func TestPageBreaks(t *testing.T) {
+	fill := func(n int) string { return strings.Repeat("<p>x</p>", n) }
+	doc := render(t, fill(19)+`<h5 style="margin:0">Title</h5><p>text</p><p>text</p>`)
+	if page, _ := find(t, doc, "Title"); page != 1 {
+		t.Error("heading is separated from its text")
+	}
+	doc = render(t, fill(15)+`<div style="break-inside:avoid">`+fill(8)+`last</div>`)
+	if n := count(doc, 0, func(op Op) bool { return op.Text == "x" }); n != 15 {
+		t.Errorf("break-inside: avoid was ignored, %d lines on page 1", n)
+	}
+	doc = render(t, `<p>a</p><p style="break-before:page">b</p><p style="page-break-after:always">c</p>`)
+	if page, _ := find(t, doc, "c"); page != 1 || len(doc.Pages) != 2 {
+		t.Errorf("c on page %d of %d", page+1, len(doc.Pages))
+	}
+}
+
+func TestPageHeaderAndFooter(t *testing.T) {
+	doc := render(t, `<div data-page-header>H</div>`+strings.Repeat("<p>x</p>", 40)+
+		`<div data-page-footer>F<span data-page-number></span>of<span data-page-count></span></div>`)
+	if len(doc.Pages) != 3 { // 18 lines fit
+		t.Fatalf("got %d pages", len(doc.Pages))
+	}
+	for i := range doc.Pages {
+		if n := count(doc, i, func(op Op) bool { return op.Text == fmt.Sprint(i+1) }); n < 1 {
+			t.Errorf("page %d has no number", i+1)
+		}
+		for _, op := range doc.Pages[i] {
+			if op.Text == "x" && (op.Y < 10 || op.Y > 190) {
+				t.Errorf("text at %.1f overlaps the header or footer", op.Y)
+			}
+		}
+	}
+}
+
+func TestFlex(t *testing.T) {
+	doc := render(t, `<div style="display:flex;gap:10pt"><div style="flex:1">a</div><div style="flex:0 0 50pt">b</div><div style="flex:1">c</div></div>
+		<div style="display:flex;justify-content:space-between"><div>l</div><div>r</div></div>`)
+	for text, x := range map[string]float64{"a": 0, "b": 75, "c": 135, "l": 0} {
+		if _, op := find(t, doc, text); !near(op.X, x) {
+			t.Errorf("%s at %.2f, want %.2f", text, op.X, x)
+		}
+	}
+	if _, r := find(t, doc, "r"); !near(r.X+r.W, 200) {
+		t.Errorf("r ends at %.2f", r.X+r.W)
+	}
+}
+
+func TestTableColumns(t *testing.T) {
+	doc := render(t, `<style>table{width:100%;border-collapse:collapse} td{padding:0}</style>
+		<table><tr><td style="width:25%">a</td><td>b</td></tr><tr><td colspan="2" style="text-align:right">c</td></tr></table>`)
+	_, b := find(t, doc, "b")
+	_, c := find(t, doc, "c")
+	if !near(b.X, 50) || !near(c.X+c.W, 200) {
+		t.Errorf("b at %.2f, c ends at %.2f", b.X, c.X+c.W)
+	}
+}
+
+func TestCollapsedBordersAreDrawnOnce(t *testing.T) {
+	doc := render(t, `<style>table{border-collapse:collapse} td{border:1pt solid black}</style>
+		<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>`)
+	// Per cell right and bottom, plus the left and top edges of the table.
+	if n := count(doc, 0, func(op Op) bool { return op.Kind == OpRect }); n != 12 {
+		t.Errorf("got %d border lines, want 12", n)
+	}
+}
+
+func TestLists(t *testing.T) {
+	doc := render(t, `<ol start="3"><li>a<ul><li>b</li></ul></li><li>c</li></ol>`)
+	find(t, doc, "3.")
+	find(t, doc, "4.")
+	if n := count(doc, 0, func(op Op) bool { return op.Kind == OpCircle }); n != 1 {
+		t.Errorf("got %d bullets, want 1", n)
+	}
+}
+
+func TestCascade(t *testing.T) {
+	doc := render(t, `<style>#x { color: #000001 } p { color: #000002 } .c { color: #000003 !important }</style>
+		<p id="x">one</p><p>two</p><p class="c" style="color:#000004">three</p><p style="color:#000005">four</p>`)
+	for text, b := range map[string]uint8{"one": 1, "two": 2, "three": 3, "four": 5} {
+		if _, op := find(t, doc, text); op.Color.B != b {
+			t.Errorf("%s has colour %d, want %d", text, op.Color.B, b)
+		}
+	}
+}
+
+func TestFields(t *testing.T) {
+	doc := render(t, `<label for="n">Your name:</label><input id="n" name="name" value="v" maxlength="9" required>
+		<label><input type="checkbox" name="ok" checked> Fine</label>
+		<select name="s"><option value="1">One<option value="2" selected>Two</select><input type="hidden" name="h">
+		<div data-signature="sig" data-anchor="/s/" style="width:100pt;height:30pt"></div>`)
+	fields := map[string]Op{}
+	for _, op := range doc.Pages[0] {
+		if op.Kind == OpField {
+			fields[op.Field.Name] = op
+		}
+	}
+	if len(fields) != 4 {
+		t.Fatalf("got %d fields", len(fields))
+	}
+	if f := fields["name"].Field; f.Label != "Your name" || f.Value != "v" || f.MaxLength != 9 || !f.Required {
+		t.Errorf("name: %+v", f)
+	}
+	if f := fields["ok"].Field; f.Label != "Fine" || !f.Checked {
+		t.Errorf("ok: %+v", f)
+	}
+	if f := fields["s"].Field; f.Value != "2" || len(f.Options) != 2 {
+		t.Errorf("s: %+v", f)
+	}
+	if op := fields["sig"]; op.Field.Type != FieldSignature || op.Field.Anchor != "/s/" || !near(op.W, 100) || !near(op.H, 29.25) {
+		t.Errorf("sig: %+v", op)
+	}
+}
+
+func TestProblemsAreReported(t *testing.T) {
+	for src, want := range map[string]string{
+		`<p style="float:left">x`:                            `property "float" is not supported`,
+		`<style>.unused { position: absolute }</style>x`:     `property "position"`,
+		`<p style="display:grid">x`:                          "display: grid",
+		`<script>1</script>x`:                                "JavaScript",
+		`<video></video>`:                                    "<video>",
+		`<input>`:                                            "needs a name",
+		`<input name="a"><input name="a">`:                   "more than once",
+		`<input name="a.b">`:                                 "dot",
+		`<input type="file" name="a">`:                       `type="file"`,
+		`<input type="password" name="a" value="s">`:         "password",
+		`<input type=radio name=a><input type=radio name=a>`: "more than once",
+		`<img src="https://example.com/a.png">`:              "remote",
+		`<img src="missing.png">`:                            "missing.png",
+		`<table><tr><td rowspan="2">x</table>`:               "rowspan",
+		`<span style="padding:1px">x</span>`:                 "inline-block",
+		`<p style="font-family:Nope">x`:                      `font "Nope" is not available`,
+		`<p>漢</p>`:                                           "has no character",
+		`<p>שלום</p>`:                                        "script",
+		`<a href="#nope">x</a>`:                              "no target",
+		`<span data-page-number></span>`:                     "page numbers",
+		`<div data-page-footer><input name="a"></div>x`:      "repeated",
+		`<table bgcolor="red"><tr><td>x</table>`:             "use CSS",
+		`<style>@page { size: 10px }</style>x`:               "@page size",
+		`<div data-signature="s">text</div>`:                 "must be empty",
+		`<style>p { width: 5 }</style>x`:                     "needs a unit",
+	} {
+		_, err := try(t, src)
+		var e *Error
+		if !errors.As(err, &e) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\n  got %v, want %q", src, err, want)
+		}
+	}
+	_, err := try(t, `<video></video><p style="float:left">x<canvas></canvas>`)
+	var e *Error
+	if !errors.As(err, &e) || len(e.Problems) != 3 {
+		t.Errorf("want all 3 problems, got %v", err)
+	}
+}

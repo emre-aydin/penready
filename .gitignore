@@ -1,0 +1,6 @@
+# Generated PDFs and private layout references never go into git
+*.pdf
+
+/penready
+/dist/
+.DS_Store
