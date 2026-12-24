@@ -105,3 +105,7 @@ go test -fuzz FuzzConvert -fuzztime 60s .
 `internal/css` parses style sheets, `internal/layout` turns HTML into positioned drawing operations, and `internal/pdf`
 writes them with [fpdf](https://codeberg.org/go-pdf/fpdf) and adds the fields with
 [pdfcpu](https://github.com/pdfcpu/pdfcpu).
+
+## License
+
+[MIT](LICENSE)
