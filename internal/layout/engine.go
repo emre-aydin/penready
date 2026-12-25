@@ -28,7 +28,7 @@ const (
 
 // Op is a drawing operation. X and Y are the top left corner, in points from
 // the top left of the page, except for OpText, where Y is the baseline, and
-// OpCircle, where they are the centre and W is the radius.
+// OpCircle, where they are the center and W is the radius.
 type Op struct {
 	Kind       OpKind
 	X, Y, W, H float64
@@ -223,7 +223,7 @@ func (e *engine) minMax(b *box) [2]float64 {
 				for j < len(b.children) && b.children[j].inline() {
 					j++
 				}
-				l, h := e.inlineMinMax(b.children[i:j], s)
+				l, h := e.inlineMinMax(b.children[i:j])
 				lo, hi = math.Max(lo, l), math.Max(hi, h)
 				i = j
 				continue
@@ -371,7 +371,7 @@ func (e *engine) flow(parent *box, x, y, w float64) float64 {
 			for j < len(parent.children) && parent.children[j].inline() {
 				j++
 			}
-			lines := e.breakLines(parent.children[i:j], parent.style, w)
+			lines := e.breakLines(parent.children[i:j], w)
 			if len(lines) > 0 {
 				y = e.placeLines(lines, parent.style, x, e.advance(y, margin), w)
 				margin, first = 0, false

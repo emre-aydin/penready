@@ -144,7 +144,7 @@ func Layout(src Source, set *fonts.Set) (*Document, error) {
 	if body == nil {
 		p.add("the document has no visible body")
 	}
-	if len(p.list) > 0 {
+	if body == nil || len(p.list) > 0 {
 		return nil, &Error{p.list}
 	}
 

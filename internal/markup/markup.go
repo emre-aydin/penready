@@ -41,7 +41,7 @@ var (
 )
 
 // attribute matches an attribute in a start tag, name first.
-var attribute = regexp.MustCompile(`([^\s/>=][^\s/>=]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?`)
+var attribute = regexp.MustCompile(`([^\s/>=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?`)
 
 // event is a start tag, or text if the tag is empty.
 type event struct {
@@ -64,7 +64,7 @@ type checker struct {
 	foreign  bool // has SVG or MathML, which follow other rules
 }
 
-// Check returns a message for every place in src that is not well formed.
+// Check returns a message for every place in src that is not well-formed.
 // Root is the parsed src. End tags that HTML allows to leave out are fine.
 func Check(src []byte, root *html.Node) []string {
 	c := &checker{}
@@ -122,6 +122,7 @@ func (c *checker) token(kind html.TokenType, raw string, z *html.Tokenizer, line
 		c.start(z.Token(), raw, kind == html.SelfClosingTagToken, line)
 	case html.EndTagToken:
 		c.end(z.Token().Data, line)
+	default: // Check stops at an ErrorToken
 	}
 }
 
@@ -157,7 +158,7 @@ func (c *checker) start(t html.Token, raw string, selfClosing bool, line int) {
 	}
 	for len(c.stack) > 0 {
 		top := c.stack[len(c.stack)-1].tag
-		// Without a doctype, a table may be inside of a paragraph.
+		// Without a doctype, a table may be inside a paragraph.
 		if !closes[t.Data][top] && !(top == "p" && (closesP[t.Data] || t.Data == "table" && c.doctype)) {
 			break
 		}

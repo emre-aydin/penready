@@ -139,7 +139,7 @@ func (e *engine) atomWidth(b *box, avail float64) float64 {
 
 func visible(p piece) bool { return p.id == "" }
 
-func (e *engine) breakLines(boxes []*box, parent *Style, w float64) []line {
+func (e *engine) breakLines(boxes []*box, w float64) []line {
 	var lines []line
 	var cur, word []piece
 	var curW, wordW float64
@@ -246,7 +246,7 @@ func (e *engine) cut(p piece, w float64, force bool) (head, tail piece) {
 	return head, tail
 }
 
-func (e *engine) inlineMinMax(boxes []*box, parent *Style) (lo, hi float64) {
+func (e *engine) inlineMinMax(boxes []*box) (lo, hi float64) {
 	var word, ln, trailing float64
 	endWord := func() { lo, word = math.Max(lo, word), 0 }
 	for _, p := range e.pieces(boxes) {
@@ -278,7 +278,7 @@ func (e *engine) inlineMinMax(boxes []*box, parent *Style) (lo, hi float64) {
 
 // extent returns how far a piece reaches above and below the baseline of the
 // line, and the shift of its own baseline (positive is up).
-func (e *engine) extent(p piece, parent *Style, lineW float64) (above, below, shift float64) {
+func (e *engine) extent(p piece, parent *Style) (above, below, shift float64) {
 	if p.atom != nil {
 		b := p.atom
 		m := e.measure(b, p.w-marginX(b.style))
@@ -312,10 +312,10 @@ func (e *engine) placeLines(lines []line, parent *Style, x, y, w float64) float6
 	strut := piece{style: parent, face: e.face(parent)}
 	heights := make([][2]float64, len(lines))
 	for i, ln := range lines {
-		a, d, _ := e.extent(strut, parent, w)
+		a, d, _ := e.extent(strut, parent)
 		for _, p := range ln.pieces {
 			if visible(p) {
-				pa, pd, _ := e.extent(p, parent, w)
+				pa, pd, _ := e.extent(p, parent)
 				a, d = math.Max(a, pa), math.Max(d, pd)
 			}
 		}
@@ -393,7 +393,7 @@ func (e *engine) placeLine(ln line, parent *Style, x, base, w float64) {
 			continue
 		}
 		if p.atom != nil {
-			above, _, _ := e.extent(p, parent, w)
+			above, _, _ := e.extent(p, parent)
 			s := p.atom.style
 			bw := p.w - marginX(s)
 			ax, ay := x+s.Margin[left].Value, base-above+s.Margin[top].Value
@@ -442,7 +442,7 @@ func (e *engine) drawText(p piece, parent *Style, text string, x, base, w float6
 	}
 	s := p.style
 	size := s.FontSize
-	_, _, shift := e.extent(p, parent, 0)
+	_, _, shift := e.extent(p, parent)
 	base -= shift
 	asc, desc := p.face.Ascent*size, p.face.Descent*size
 	if s != parent && !s.Background.Transparent {

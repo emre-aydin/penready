@@ -436,7 +436,7 @@ func (f *form) wrap(s string, fd placed) ([][]byte, error) {
 	return lines, nil
 }
 
-// button sets the appearance of a check box or radio button. The value goes to
+// button sets the appearance of a checkbox or radio button. The value goes to
 // field, which for radio buttons is the dictionary of the group.
 func (f *form) button(d, field types.Dict, fd placed) error {
 	w, h := fd.w, fd.h
@@ -466,7 +466,7 @@ func (f *form) button(d, field types.Dict, fd placed) error {
 	}
 	state := types.Name(fd.Value)
 	if fd.Type == layout.FieldCheckbox {
-		// Apple's PDFKit loses the tick when it saves a check box whose "on"
+		// Apple's PDFKit loses the tick when it saves a checkbox whose "on"
 		// state has another name. The value goes to Opt instead.
 		state = "Yes"
 		if fd.Value != "on" {

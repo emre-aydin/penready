@@ -271,7 +271,7 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		e.ops = append(e.ops, Op{Kind: opBox, X: xs[0], Y: y, W: xs[t.cols] - gap - xs[0], Color: bg})
 		under := []int{at}
 		if gap == 0 {
-			// One background for neighbours of the same colour, because
+			// One background for neighbors of the same color, because
 			// viewers show a thin line between rectangles that only touch.
 			for i := 0; i < len(row.cells); {
 				j := i + 1

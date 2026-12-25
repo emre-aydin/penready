@@ -37,14 +37,14 @@ returns a `*penready.Error` that lists all of them.
 |---|---|
 | `<input type="text">`, also `email`, `tel`, `url`, `number`, `date`, `password` | text field |
 | `<textarea>` | text field with several lines |
-| `<input type="checkbox">`, `<input type="radio">` | check box, radio buttons |
+| `<input type="checkbox">`, `<input type="radio">` | checkbox, radio buttons |
 | `<select>` | drop-down list |
 | any element with `data-signature="name"` | empty signature field |
 
 - Every field needs a unique `name`; radio buttons of a group share one.
 - `value`, `checked`, `selected`, `required`, `readonly`, `disabled` and `maxlength` work as in HTML. The label of a
   field becomes its tooltip.
-- A ticked check box has the PDF value `Yes`; its HTML `value` becomes the export value.
+- A ticked checkbox has the PDF value `Yes`; its HTML `value` becomes the export value.
 - An option with `value=""`, such as "Please choose", gets its label as value. In a `required` drop-down it is left out, so
   that the field starts empty.
 - `number`, `date` and `email` fields accept any text, because PDF has no equivalent without JavaScript.

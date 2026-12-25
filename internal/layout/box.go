@@ -58,8 +58,9 @@ func (b *box) inline() bool {
 		return true
 	case kindImage, kindField:
 		return b.style.Display != "block"
+	default:
+		return b.style.Display == "inline-block"
 	}
-	return b.style.Display == "inline-block"
 }
 
 // Image is a decoded picture. Data is PNG or JPEG.

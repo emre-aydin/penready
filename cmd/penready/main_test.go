@@ -40,7 +40,9 @@ func TestRun(t *testing.T) {
 		}
 	}
 	bad := filepath.Join(dir, "bad.html")
-	os.WriteFile(bad, []byte("<video></video>"), 0o644)
+	if err := os.WriteFile(bad, []byte("<video></video>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := run([]string{bad}, nil, nil); err == nil {
 		t.Error("no error for bad input")
 	}

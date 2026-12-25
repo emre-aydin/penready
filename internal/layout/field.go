@@ -21,8 +21,9 @@ func (e *engine) fieldWidth(b *box) float64 {
 			w = math.Max(w, e.textWidth(face, size, o.Label))
 		}
 		return w*1.05 + arrowWidth
+	default: // the others get their size from CSS
+		return 0
 	}
-	return 0
 }
 
 func (e *engine) layoutField(b *box, x, y, w float64) float64 {

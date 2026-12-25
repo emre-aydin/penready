@@ -151,6 +151,9 @@ func TestFieldsAreOnTheRightPage(t *testing.T) {
 	}
 	r, _ := ctx.DereferenceArray(f["Rect"])
 	rect := types.RectForArray(r)
+	if rect == nil {
+		t.Fatalf("Rect is %v", f["Rect"])
+	}
 	if rect.LL.X < 20 || rect.UR.Y > 380 || rect.LL.Y < 355 || rect.UR.X > 121 {
 		t.Errorf("rectangle %v", rect)
 	}

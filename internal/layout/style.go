@@ -22,7 +22,7 @@ var sideNames = [4]string{"top", "right", "bottom", "left"}
 type Border struct {
 	Width float64
 	Color css.Color
-	color bool // colour was set explicitly
+	color bool // color was set explicitly
 	line  bool // border-style is solid
 }
 

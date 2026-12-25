@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -32,9 +33,7 @@ func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
-		if err != flag.ErrHelp {
-			fmt.Fprintln(os.Stderr, "penready:", err)
-		}
+		_, _ = fmt.Fprintln(os.Stderr, "penready:", err)
 		os.Exit(1)
 	}
 }
@@ -51,9 +50,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	// Allow options after the input file, too.
 	var inputs []string
 	for rest := args; ; {
-		if err := flags.Parse(rest); err == flag.ErrHelp {
-			fmt.Fprint(stdout, usage)
-			return nil
+		if err := flags.Parse(rest); errors.Is(err, flag.ErrHelp) {
+			_, err := fmt.Fprint(stdout, usage)
+			return err
 		} else if err != nil {
 			return fmt.Errorf("%w\n\n%s", err, usage)
 		}
@@ -74,7 +73,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }() // only read from
 		in, dir = f, filepath.Dir(input)
 	}
 	if output == "" {

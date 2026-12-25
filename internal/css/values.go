@@ -6,14 +6,13 @@ import (
 	"strings"
 )
 
-// Color is an RGB colour. Alpha is either opaque or fully transparent.
+// Color is an RGB color. Alpha is either opaque or fully transparent.
 type Color struct {
 	R, G, B     uint8
 	Transparent bool
 }
 
 var (
-	Black       = Color{}
 	Transparent = Color{Transparent: true}
 )
 
@@ -25,7 +24,7 @@ var namedColors = map[string]uint32{
 	"dimgrey": 0x696969, "whitesmoke": 0xf5f5f5, "gainsboro": 0xdcdcdc,
 }
 
-// ParseColor parses a colour value.
+// ParseColor parses a color value.
 func ParseColor(s string) (Color, error) {
 	v := strings.ToLower(strings.TrimSpace(s))
 	if v == "transparent" {

@@ -126,7 +126,7 @@ func TestBoxIsSplitAcrossPages(t *testing.T) {
 func TestTableRowsAreNotSplitAndHeaderRepeats(t *testing.T) {
 	var rows strings.Builder
 	for i := range 20 {
-		fmt.Fprintf(&rows, "<tr><td>row%02da<br>row%02db</td></tr>", i, i)
+		_, _ = fmt.Fprintf(&rows, "<tr><td>row%02da<br>row%02db</td></tr>", i, i)
 	}
 	doc := render(t, `<table><thead><tr><th>Head</th></tr></thead>`+rows.String()+`</table>`)
 	if len(doc.Pages) < 3 {
