@@ -367,7 +367,7 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 	d["DA"] = types.StringLiteral(style)
 
 	var content strings.Builder
-	content.WriteString(fmt.Sprintf("/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style))
+	fmt.Fprintf(&content, "/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style)
 	lines, err := f.wrap(shown, fd)
 	if err != nil {
 		return 0, err
@@ -386,7 +386,7 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 				x -= 2
 			}
 		}
-		content.WriteString(fmt.Sprintf("1 0 0 1 %.2f %.2f Tm <%X> Tj ", x, y, ln))
+		fmt.Fprintf(&content, "1 0 0 1 %.2f %.2f Tm <%X> Tj ", x, y, ln)
 		y -= lead
 	}
 	ap, err := f.stream(fd.w, fd.h, content.String()+"ET Q EMC")

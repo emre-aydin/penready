@@ -312,7 +312,7 @@ func TestProblemsAreReported(t *testing.T) {
 		`<p foo="1">x`:                                          `attribute "foo" on <p>`,
 		`<p onclick="x()">x`:                                    `"onclick"`,
 		`<div data-signatur="s"></div>x`:                        `did you mean "data-signature"`,
-		`<div data-singature="s"></div>x`:                       `did you mean "data-signature"`,
+		`<div data-singature="s"></div>x`:                       `did you mean "data-signature"`, //nolint:misspell // on purpose
 		`<div data-sign="s"></div>x`:                            `unknown attribute "data-sign"`,
 		`<div data-page-num></div>x`:                            `unknown attribute "data-page-num"`,
 		`<p data-anchor="/a/">x`:                                "data-anchor on <p> has no effect",

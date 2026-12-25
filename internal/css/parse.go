@@ -73,7 +73,7 @@ func parseRules(src string, sheet *Stylesheet) error {
 		}
 		selectors, err := cascadia.ParseGroup(prelude)
 		if err != nil {
-			return fmt.Errorf("css: selector %q is not supported: %v", prelude, err)
+			return fmt.Errorf("css: selector %q is not supported: %w", prelude, err)
 		}
 		decls, err := ParseDeclarations(body)
 		if err != nil {
@@ -165,9 +165,10 @@ func scan(s string, fn func(i int, c byte) bool) {
 		c := s[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '"' || c == '\'':
@@ -199,9 +200,10 @@ func indexOutside(s, chars string) int {
 func matchBrace(s string) int {
 	depth, found := 0, -1
 	scan(s, func(i int, c byte) bool {
-		if c == '{' {
+		switch c {
+		case '{':
 			depth++
-		} else if c == '}' {
+		case '}':
 			depth--
 			if depth == 0 {
 				found = i

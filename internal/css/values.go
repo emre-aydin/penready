@@ -12,9 +12,8 @@ type Color struct {
 	Transparent bool
 }
 
-var (
-	Transparent = Color{Transparent: true}
-)
+// Transparent is the fully transparent color.
+var Transparent = Color{Transparent: true}
 
 var namedColors = map[string]uint32{
 	"black": 0x000000, "white": 0xffffff, "red": 0xff0000, "green": 0x008000, "blue": 0x0000ff,

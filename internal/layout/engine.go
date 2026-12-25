@@ -14,6 +14,7 @@ const eps = 0.01
 // OpKind is the type of a drawing operation.
 type OpKind int
 
+// The types of drawing operations.
 const (
 	OpRect OpKind = iota
 	OpText

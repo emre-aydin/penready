@@ -238,7 +238,7 @@ func FuzzConvert(f *testing.F) {
 	f.Add(`<div style="display:inline-block;max-width:0">long words</div><select name=s><option>1</select><pre>a	b</pre>`)
 	f.Add(`<table style="border-collapse:collapse"><thead><tr><th>h</thead><tr style="height:900pt"><td>x</table>`)
 	f.Add("<A\x00>")
-	f.Fuzz(func(t *testing.T, src string) {
+	f.Fuzz(func(_ *testing.T, src string) {
 		if strings.Contains(src, "src") || strings.Contains(src, "link") {
 			return // no file access
 		}

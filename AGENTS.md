@@ -5,10 +5,10 @@ penready is a Go library that converts HTML into PDF files with fillable form fi
 
 ## Commands
 
-Go is pinned in `mise.toml`.
+Go and golangci-lint are pinned in `mise.toml`. The golangci-lint version is repeated in `.github/workflows/release.yml`.
 
 ```bash
-go vet ./...
+golangci-lint run ./...                              # includes go vet; settings in .golangci.yml
 go test -race ./...
 go test -fuzz FuzzConvert -fuzztime 40s .            # after changes to parsing or layout
 go run ./cmd/penready examples/order-form.html       # writes examples/order-form.pdf

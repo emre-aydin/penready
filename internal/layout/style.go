@@ -529,6 +529,3 @@ func (s *Style) finish() {
 
 // edge returns the space taken by padding and border on one side.
 func (s *Style) edge(side int) float64 { return s.Padding[side] + s.Border[side].Width }
-
-func (s *Style) edgesX() float64 { return s.edge(left) + s.edge(right) }
-func (s *Style) edgesY() float64 { return s.edge(top) + s.edge(bottom) }

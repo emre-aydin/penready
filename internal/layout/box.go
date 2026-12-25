@@ -5,8 +5,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
+	_ "image/gif"  // register the decoder
+	_ "image/jpeg" // register the decoder
 	"image/png"
 	"io/fs"
 	"net/url"
@@ -73,6 +73,7 @@ type Image struct {
 // FieldType is the type of an interactive form field.
 type FieldType int
 
+// The types of form fields.
 const (
 	FieldText FieldType = iota
 	FieldCheckbox
@@ -566,11 +567,12 @@ func (b *builder) repeated(n *html.Node, parent *Style, header bool) {
 	if len(b.names) != names {
 		b.problems.add("form fields in a repeated page header or footer are not supported")
 	}
-	if header && b.header == nil {
+	switch {
+	case header && b.header == nil:
 		b.header = bx
-	} else if !header && b.footer == nil {
+	case !header && b.footer == nil:
 		b.footer = bx
-	} else {
+	default:
 		b.problems.add("there can be only one data-page-header and one data-page-footer")
 	}
 }
@@ -672,7 +674,7 @@ func (b *builder) decode(src string) (*Image, error) {
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("only PNG, JPEG and GIF images are supported (%v)", err)
+		return nil, fmt.Errorf("only PNG, JPEG and GIF images are supported (%w)", err)
 	}
 	if format != "jpeg" {
 		// Re-encode, because the PDF writer does not support every variant.

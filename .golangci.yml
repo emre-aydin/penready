@@ -1,0 +1,40 @@
+version: "2"
+
+linters:
+  # In addition to the standard set: errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gocritic
+    - misspell
+    - nilerr
+    - nolintlint
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - wastedassign
+  settings:
+    staticcheck:
+      checks:
+        - all
+        # Off by default
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        # De Morgan's law: the suggested form is often harder to read
+        - -QF1001
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  # Show everything, not only the first few findings of each kind
+  max-issues-per-linter: 0
+  max-same-issues: 0
