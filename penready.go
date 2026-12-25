@@ -39,7 +39,7 @@ type Error struct {
 	Problems []string
 }
 
-func (e *Error) Error() string { return (&layout.Error{Problems: e.Problems}).Error() }
+func (e *Error) Error() string { return (*layout.Error)(e).Error() }
 
 // Convert reads HTML from r and writes a PDF to w. Nothing is written if the
 // HTML cannot be converted. It is safe for concurrent use.
@@ -69,7 +69,7 @@ func Convert(w io.Writer, r io.Reader, opts Options) error {
 	}, set)
 	var problems *layout.Error
 	if errors.As(err, &problems) {
-		return &Error{Problems: problems.Problems}
+		return (*Error)(problems)
 	}
 	if err != nil {
 		return err
