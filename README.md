@@ -113,12 +113,16 @@ go run github.com/emre-aydin/penready/cmd/penready@latest agreement.html -o agre
 
 `--fonts DIR` adds fonts, and `--help` lists all options.
 
+Binaries for Linux, macOS and Windows are on the [releases page](https://github.com/emre-aydin/penready/releases).
+
 ## Development
 
 ```bash
 go test ./...
 go test -fuzz FuzzConvert -fuzztime 60s .
 ```
+
+Pushing a version tag such as `v0.1.0` runs the tests and publishes a release.
 
 `internal/css` parses style sheets, `internal/layout` turns HTML into positioned drawing operations, and `internal/pdf`
 writes them with [fpdf](https://codeberg.org/go-pdf/fpdf) and adds the fields with
