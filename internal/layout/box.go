@@ -170,7 +170,7 @@ input[type=checkbox], input[type=radio] { width: 10pt; height: 10pt; padding: 0;
 var allowedTags = map[string]bool{}
 
 func init() {
-	for _, t := range strings.Fields(`html body div p section article header footer main nav aside address form
+	for t := range strings.FieldsSeq(`html body div p section article header footer main nav aside address form
 		fieldset legend blockquote dl dt dd h1 h2 h3 h4 h5 h6 ul ol li pre hr figure figcaption span label a b strong
 		i em cite u ins s del mark small sub sup code abbr time br img table thead tbody tfoot tr td th input select
 		textarea head style title meta link`) {
@@ -379,7 +379,7 @@ func (b *builder) styleFor(n *html.Node, parent *Style) *Style {
 	s := parent.inherit()
 	parentSize := parent.FontSize
 	// Font size first, because em units in other properties refer to it.
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		for _, m := range matches {
 			if (m.d.Property == "font-size") != (pass == 0) {
 				continue

@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -116,11 +117,9 @@ func (s *Style) apply(d css.Declaration, parentSize, rootSize float64) error {
 		return l.Value, nil
 	}
 	oneOf := func(dst *string, allowed ...string) error {
-		for _, a := range allowed {
-			if v == a {
-				*dst = v
-				return nil
-			}
+		if slices.Contains(allowed, v) {
+			*dst = v
+			return nil
 		}
 		return unsupported()
 	}
@@ -350,7 +349,7 @@ func (s *Style) apply(d css.Declaration, parentSize, rootSize float64) error {
 		return oneOf(&s.Transform, "none", "uppercase", "lowercase")
 	case "text-decoration", "text-decoration-line":
 		s.Underline, s.Strike = false, false
-		for _, f := range strings.Fields(v) {
+		for f := range strings.FieldsSeq(v) {
 			switch f {
 			case "none":
 			case "underline":
@@ -492,7 +491,7 @@ func (s *Style) applyFlex(v string, length func(string) (css.Length, error), uns
 		return nil
 	}
 	grow, shrink, basis, numbers := 1.0, 1.0, css.Pt(0), 0
-	for _, f := range strings.Fields(v) {
+	for f := range strings.FieldsSeq(v) {
 		if n, err := strconv.ParseFloat(f, 64); err == nil && numbers < 2 {
 			if n < 0 {
 				return unsupported()

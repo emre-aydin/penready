@@ -72,7 +72,7 @@ func (b *builder) pageBox() pageBox {
 func (p *pageBox) setSize(v string) bool {
 	landscape := false
 	var lengths []float64
-	for _, f := range strings.Fields(strings.ToLower(v)) {
+	for f := range strings.FieldsSeq(strings.ToLower(v)) {
 		if s, ok := pageSizes[f]; ok {
 			lengths = append(lengths, s[0], s[1])
 			continue

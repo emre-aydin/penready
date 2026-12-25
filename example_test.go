@@ -22,8 +22,7 @@ func ExampleConvert() {
 
 func ExampleError() {
 	err := penready.Convert(&bytes.Buffer{}, strings.NewReader("<video></video><canvas></canvas>"), penready.Options{})
-	var e *penready.Error
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*penready.Error](err); ok {
 		fmt.Println(len(e.Problems), "problems")
 	}
 	// Output: 2 problems

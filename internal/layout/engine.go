@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/emre-aydin/penready/internal/css"
@@ -324,8 +325,8 @@ func firstBlock(b *box) *box {
 }
 
 func lastBlock(b *box) *box {
-	for i := len(b.children) - 1; i >= 0; i-- {
-		if c := b.children[i]; !blank(c) {
+	for _, c := range slices.Backward(b.children) {
+		if !blank(c) {
 			if c.inline() {
 				return nil
 			}

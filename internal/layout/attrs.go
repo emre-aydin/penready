@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -29,7 +30,7 @@ var (
 
 func words(s string) map[string]bool {
 	m := map[string]bool{}
-	for _, w := range strings.Fields(s) {
+	for w := range strings.FieldsSeq(s) {
 		m[w] = true
 	}
 	return m
@@ -60,14 +61,12 @@ func (b *builder) checkAttrs(n *html.Node) {
 // checkDataAttr allows data attributes of others, but not those that look
 // like a misspelled one of penready.
 func (b *builder) checkDataAttr(n *html.Node, key string) {
-	for _, known := range dataAttrs {
-		if key == known {
-			if key == "data-anchor" && !has(n, "data-signature") &&
-				n.Data != "input" && n.Data != "select" && n.Data != "textarea" {
-				b.problems.add("data-anchor on %s has no effect, it needs a form field or data-signature", describe(n))
-			}
-			return
+	if slices.Contains(dataAttrs, key) {
+		if key == "data-anchor" && !has(n, "data-signature") &&
+			n.Data != "input" && n.Data != "select" && n.Data != "textarea" {
+			b.problems.add("data-anchor on %s has no effect, it needs a form field or data-signature", describe(n))
 		}
+		return
 	}
 	for _, known := range dataAttrs {
 		limit := 2

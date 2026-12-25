@@ -132,7 +132,7 @@ type column struct {
 func (e *engine) columns(b *box, t *table) []column {
 	cols := make([]column, t.cols)
 	gap := b.spacing()
-	for pass := 0; pass < 2; pass++ { // cells that span columns come second
+	for pass := range 2 { // cells that span columns come second
 		for _, row := range t.rows {
 			for i, c := range row.cells {
 				if (c.colspan > 1) != (pass == 1) {

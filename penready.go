@@ -67,8 +67,7 @@ func Convert(w io.Writer, r io.Reader, opts Options) error {
 	doc, err := layout.Layout(layout.Source{
 		Root: root, Files: opts.Files, Problems: markup.Check(src, root),
 	}, set)
-	var problems *layout.Error
-	if errors.As(err, &problems) {
+	if problems, ok := errors.AsType[*layout.Error](err); ok {
 		return (*Error)(problems)
 	}
 	if err != nil {

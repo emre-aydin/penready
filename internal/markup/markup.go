@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -12,7 +13,7 @@ import (
 
 func set(names string) map[string]bool {
 	m := map[string]bool{}
-	for _, n := range strings.Fields(names) {
+	for n := range strings.FieldsSeq(names) {
 		m[n] = true
 	}
 	return m
@@ -95,8 +96,8 @@ func (c *checker) add(line int, format string, args ...any) {
 }
 
 func (c *checker) parent() int {
-	for i := len(c.stack) - 1; i >= 0; i-- {
-		if e := c.stack[i].event; e >= 0 {
+	for _, v := range slices.Backward(c.stack) {
+		if e := v.event; e >= 0 {
 			return e
 		}
 	}

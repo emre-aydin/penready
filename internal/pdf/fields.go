@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strings"
 	"unicode/utf16"
 
 	"codeberg.org/go-pdf/fpdf"
@@ -365,7 +366,8 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 	style := fmt.Sprintf("/Helv %.2f Tf %s rg", fd.FontSize, rgb(fd.Color))
 	d["DA"] = types.StringLiteral(style)
 
-	content := fmt.Sprintf("/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style)
+	var content strings.Builder
+	content.WriteString(fmt.Sprintf("/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style))
 	lines, err := f.wrap(shown, fd)
 	if err != nil {
 		return 0, err
@@ -384,10 +386,10 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 				x -= 2
 			}
 		}
-		content += fmt.Sprintf("1 0 0 1 %.2f %.2f Tm <%X> Tj ", x, y, ln)
+		content.WriteString(fmt.Sprintf("1 0 0 1 %.2f %.2f Tm <%X> Tj ", x, y, ln))
 		y -= lead
 	}
-	ap, err := f.stream(fd.w, fd.h, content+"ET Q EMC")
+	ap, err := f.stream(fd.w, fd.h, content.String()+"ET Q EMC")
 	if err != nil {
 		return 0, err
 	}
@@ -416,7 +418,7 @@ func (f *form) wrap(s string, fd placed) ([][]byte, error) {
 		return [][]byte{enc}, nil
 	}
 	var lines [][]byte
-	for _, par := range bytes.Split(enc, []byte("\n")) {
+	for par := range bytes.SplitSeq(enc, []byte("\n")) {
 		var cur []byte
 		for i, word := range bytes.Split(par, []byte(" ")) {
 			next := word
