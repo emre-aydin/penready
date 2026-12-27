@@ -98,6 +98,16 @@ loaded from the network.
 An element with `data-page-header` or `data-page-footer` is repeated on every page. Inside of it, use
 `<span data-page-number></span>` and `<span data-page-count></span>`.
 
+Tables can continue on the next page, but only between rows. To keep a table or any other block together, use
+`break-inside`:
+
+```css
+table, .keep-together { break-inside: avoid }
+```
+
+It then moves to the next page if it does not fit on the current one. A block that is taller than a page is still split,
+without an error. In a flex row, set `break-inside` on the container; it has no effect on the items.
+
 ## Fonts
 
 The [Go fonts](https://go.dev/blog/go-fonts) are built in as `sans-serif` and `monospace`. Add your own TrueType fonts

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -166,6 +167,39 @@ func TestPageBreaks(t *testing.T) {
 	doc = render(t, `<p>a</p><p style="break-before:page">b</p><p style="page-break-after:always">c</p>`)
 	if page, _ := find(t, doc, "c"); page != 1 || len(doc.Pages) != 2 {
 		t.Errorf("c on page %d of %d", page+1, len(doc.Pages))
+	}
+}
+
+// The README describes these rules.
+func TestBreakInsideAvoid(t *testing.T) {
+	const avoid = "{ break-inside: avoid }"
+	table := func(rows int) string {
+		return "<table>" + strings.Repeat("<tr><td>row</td></tr>", rows) + "</table>"
+	}
+	flex := `<div class="flex"><div class="item">` + strings.Repeat("<div>row</div>", 8) + `</div><div class="item">side</div></div>`
+	for _, tt := range []struct {
+		name, css, body string
+		want            []int // rows on each page
+	}{
+		{"table without the rule", "", table(8), []int{5, 3}},
+		{"table", "table " + avoid, table(8), []int{0, 8}},
+		{"table higher than a page", "table " + avoid, table(30), []int{5, 20, 5}},
+		{"flex row without the rule", "", flex, []int{5, 3}},
+		{"flex item", ".item " + avoid, flex, []int{5, 3}},
+		{"flex container", ".flex " + avoid, flex, []int{0, 8}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// 20 lines fit on a page, and 15 of them are taken.
+			doc := render(t, `<style>table { border-collapse: collapse } td { padding: 0 } .flex { display: flex } `+tt.css+`</style>`+
+				strings.Repeat("<p>x</p>", 15)+tt.body)
+			var got []int
+			for page := range doc.Pages {
+				got = append(got, count(doc, page, func(op Op) bool { return op.Text == "row" }))
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("rows per page: got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
