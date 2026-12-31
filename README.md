@@ -140,8 +140,7 @@ go test -fuzz FuzzConvert -fuzztime 60s .
 Pushing a version tag such as `v0.1.0` runs the linter and the tests, and publishes a release.
 
 `internal/css` parses style sheets, `internal/layout` turns HTML into positioned drawing operations, and `internal/pdf`
-writes them with [fpdf](https://codeberg.org/go-pdf/fpdf) and adds the fields with
-[pdfcpu](https://github.com/pdfcpu/pdfcpu).
+writes them with [fpdf](https://codeberg.org/go-pdf/fpdf) and adds the links and form fields.
 
 ## License
 

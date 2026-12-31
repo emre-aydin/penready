@@ -2,17 +2,12 @@ package pdf
 
 import (
 	"bytes"
-	"context"
 	"fmt"
-	"io"
 	"math"
+	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"codeberg.org/go-pdf/fpdf"
-	"github.com/pdfcpu/pdfcpu/pkg/api"
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 	"golang.org/x/text/encoding/charmap"
 
 	"github.com/emre-aydin/penready/internal/css"
@@ -73,172 +68,94 @@ func encode(s string) ([]byte, error) {
 	return out, nil
 }
 
-// text returns a PDF text string.
-func text(s string) types.Object {
-	ascii := true
-	for _, r := range s {
-		if r < 32 || r > 126 {
-			ascii = false
-		}
-	}
-	if ascii {
-		if e, err := types.Escape(s); err == nil {
-			return types.StringLiteral(*e)
-		}
-	}
-	b := []byte{0xFE, 0xFF}
-	for _, u := range utf16.Encode([]rune(s)) {
-		b = append(b, byte(u>>8), byte(u))
-	}
-	return types.NewHexLiteral(b)
-}
-
 func rgb(c css.Color) string {
 	return fmt.Sprintf("%.3f %.3f %.3f", float64(c.R)/255, float64(c.G)/255, float64(c.B)/255)
 }
 
 type form struct {
-	ctx     *model.Context
+	*file
 	metrics *fpdf.Fpdf // for the widths of Helvetica
-	font    types.IndirectRef
-	dingbat types.IndirectRef
+	font    ref
 	pageH   float64
-	fields  types.Array
-	radios  map[string]types.Dict
+	fields  []string // references
+	radios  map[string]*radioGroup
+	annots  map[int][]string // references for each page
 }
 
-// finish adds the form fields to a PDF file and writes it to w.
-func finish(w io.Writer, file []byte, pageH float64, fields []placed) error {
-	c := context.Background()
-	ctx, err := api.ReadContext(c, bytes.NewReader(file), model.NewStatelessConfiguration())
-	if err != nil {
-		return fmt.Errorf("pdf: %w", err)
-	}
-	if err := ctx.EnsurePageCount(); err != nil {
-		return fmt.Errorf("pdf: %w", err)
-	}
-	if err := fixAnnotations(c, ctx); err != nil {
-		return fmt.Errorf("pdf: %w", err)
-	}
-	if len(fields) > 0 {
-		if err := addFields(c, ctx, pageH, fields); err != nil {
-			return err
-		}
-	}
-	if err := api.WriteContext(c, ctx, w); err != nil {
-		return fmt.Errorf("pdf: %w", err)
-	}
-	return nil
+// radioGroup is the field that a group of radio buttons belongs to.
+type radioGroup struct {
+	ref
+	dict
+	flags int
+	kids  []string // references
 }
 
-// fixAnnotations turns the links of a page into indirect objects, as required
-// by the PDF standard. fpdf writes them directly into the page.
-func fixAnnotations(c context.Context, ctx *model.Context) error {
-	for i := 1; i <= ctx.PageCount; i++ {
-		page, _, _, err := ctx.PageDict(c, i, false)
-		if err != nil {
-			return err
-		}
-		old, ok := page.Find("Annots")
-		if !ok {
-			continue
-		}
-		annots, err := ctx.DereferenceArray(old)
-		if err != nil {
-			return err
-		}
-		for j, a := range annots {
-			if d, ok := a.(types.Dict); ok {
-				ref, err := ctx.IndRefForNewObject(d)
-				if err != nil {
-					return err
-				}
-				annots[j] = *ref
-			}
-		}
-		page["Annots"] = annots
+// addFields adds form fields to a file. It returns the references of their
+// annotations for each page.
+func addFields(file *file, pageH float64, fields []placed) (map[int][]string, error) {
+	f := &form{
+		file: file, metrics: fpdf.New("P", "pt", "A4", ""), pageH: pageH,
+		radios: map[string]*radioGroup{}, annots: map[int][]string{},
 	}
-	return nil
-}
 
-func addFields(c context.Context, ctx *model.Context, pageH float64, fields []placed) error {
-	f := &form{ctx: ctx, pageH: pageH, radios: map[string]types.Dict{}, metrics: fpdf.New("P", "pt", "A4", "")}
-
-	differences := types.Array{}
+	var differences []string
 	next := byte(0)
 	for _, g := range extraGlyphs {
 		if code := extraCodes[g.r]; code != next {
-			differences = append(differences, types.Integer(code))
+			differences = append(differences, strconv.Itoa(int(code)))
 			next = code
 		}
-		differences = append(differences, types.Name(g.name))
+		differences = append(differences, name(g.name))
 		next++
 	}
-	font, err := ctx.IndRefForNewObject(types.Dict{
-		"Type": types.Name("Font"), "Subtype": types.Name("Type1"), "BaseFont": types.Name("Helvetica"),
-		"Encoding": types.Dict{
-			"Type": types.Name("Encoding"), "BaseEncoding": types.Name("WinAnsiEncoding"), "Differences": differences,
-		},
-	})
-	if err != nil {
-		return err
-	}
-	dingbat, err := ctx.IndRefForNewObject(types.Dict{
-		"Type": types.Name("Font"), "Subtype": types.Name("Type1"), "BaseFont": types.Name("ZapfDingbats"),
-	})
-	if err != nil {
-		return err
-	}
-	f.font, f.dingbat = *font, *dingbat
+	f.font = f.add(dict{
+		"Type": "/Font", "Subtype": "/Type1", "BaseFont": "/Helvetica",
+		"Encoding": dict{
+			"Type": "/Encoding", "BaseEncoding": "/WinAnsiEncoding", "Differences": array(differences...),
+		}.String(),
+	}.String())
+	dingbat := f.add(dict{"Type": "/Font", "Subtype": "/Type1", "BaseFont": "/ZapfDingbats"}.String())
 
 	for _, fd := range fields {
-		if err := f.add(c, fd); err != nil {
-			return fmt.Errorf("field %q: %w", fd.Name, err)
+		if err := f.addField(fd); err != nil {
+			return nil, fmt.Errorf("field %q: %w", fd.Name, err)
 		}
 	}
-	root, err := ctx.Catalog()
-	if err != nil {
-		return err
+	for _, g := range f.radios {
+		g.dict["Ff"] = strconv.Itoa(g.flags)
+		g.dict["Kids"] = array(g.kids...)
+		f.objects[g.ref-1] = []byte(g.dict.String())
 	}
 	// SigFlags is left out: it is optional, and some tools take it as a sign
 	// that the document has already been signed.
-	acro := types.Dict{
-		"Fields": f.fields,
-		"DA":     types.StringLiteral("/Helv 10 Tf 0 g"),
-		"DR":     types.Dict{"Font": types.Dict{"Helv": f.font, "ZaDb": f.dingbat}},
+	acro := dict{
+		"Fields": array(f.fields...),
+		"DA":     literal("/Helv 10 Tf 0 g"),
+		"DR":     dict{"Font": dict{"Helv": f.font.String(), "ZaDb": dingbat.String()}.String()}.String(),
 	}
-	root["AcroForm"] = acro
-	return nil
+	if err := f.extend(f.root, "Catalog", dict{"AcroForm": acro.String()}); err != nil {
+		return nil, fmt.Errorf("pdf: %w", err)
+	}
+	return f.annots, nil
 }
 
-func (f *form) stream(w, h float64, content string) (types.Object, error) {
-	sd, err := f.ctx.NewStreamDictForBuf([]byte(content))
-	if err != nil {
-		return nil, err
+// appearance adds the drawing of a field with the given size.
+func (f *form) appearance(w, h float64, content string) string {
+	d := dict{
+		"Type": "/XObject", "Subtype": "/Form", "BBox": numbers(0, 0, w, h), "Length": strconv.Itoa(len(content)),
+		"Resources": dict{"Font": dict{"Helv": f.font.String()}.String()}.String(),
 	}
-	sd.InsertName("Type", "XObject")
-	sd.InsertName("Subtype", "Form")
-	sd.Insert("BBox", types.Array{types.Integer(0), types.Integer(0), types.Float(w), types.Float(h)})
-	sd.Insert("Resources", types.Dict{"Font": types.Dict{"Helv": f.font}})
-	if err := sd.Encode(); err != nil {
-		return nil, err
-	}
-	ref, err := f.ctx.IndRefForNewObject(*sd)
-	if err != nil {
-		return nil, err
-	}
-	return *ref, nil
+	return f.add(d.String() + "\nstream\n" + content + "\nendstream").String()
 }
 
-func (f *form) add(c context.Context, fd placed) error {
-	page, pageRef, _, err := f.ctx.PageDict(c, fd.page, false)
-	if err != nil {
-		return err
-	}
+func (f *form) addField(fd placed) error {
 	y := f.pageH - fd.y - fd.h
-	d := types.Dict{
-		"Type": types.Name("Annot"), "Subtype": types.Name("Widget"), "F": types.Integer(4), "P": *pageRef,
-		"Rect": types.Array{types.Float(fd.x), types.Float(y), types.Float(fd.x + fd.w), types.Float(y + fd.h)},
+	d := dict{
+		"Type": "/Annot", "Subtype": "/Widget", "F": "4", "P": page(fd.page).String(),
+		"Rect": numbers(fd.x, y, fd.x+fd.w, y+fd.h),
+	}
+	if fd.Label != "" {
+		d["TU"] = text(fd.Label)
 	}
 	flags := 0
 	if fd.ReadOnly {
@@ -247,101 +164,68 @@ func (f *form) add(c context.Context, fd placed) error {
 	if fd.Required {
 		flags |= flagRequired
 	}
-	field := d // the dictionary with the field properties
-	switch fd.Type {
-	case layout.FieldText, layout.FieldSelect:
-		flags, err = f.textField(d, fd, flags)
-	case layout.FieldCheckbox:
-		d["FT"] = types.Name("Btn")
-		err = f.button(d, d, fd)
-	case layout.FieldRadio:
-		flags |= flagRadio | flagNoOff
+
+	if fd.Type == layout.FieldRadio {
 		group, ok := f.radios[fd.Name]
 		if !ok {
-			group = types.Dict{"FT": types.Name("Btn"), "Kids": types.Array{}, "V": types.Name("Off")}
+			group = &radioGroup{
+				ref:   f.add(""), // written after the last button
+				dict:  dict{"FT": "/Btn", "T": text(fd.Name), "V": "/Off"},
+				flags: flagRadio | flagNoOff,
+			}
 			f.radios[fd.Name] = group
+			f.fields = append(f.fields, group.ref.String())
 		}
-		field = group
-		err = f.button(d, group, fd)
-	case layout.FieldSignature:
-		d["FT"] = types.Name("Sig")
-	}
-	if err != nil {
-		return err
-	}
-	label := fd.Label
-	if fd.Type == layout.FieldRadio {
-		if label != "" {
-			d["TU"] = text(label)
-		}
-		label = ""
-		if old, ok := field["Ff"].(types.Integer); ok {
-			flags |= old.Value()
-		}
-	}
-	field["T"] = text(fd.Name)
-	if label != "" {
-		field["TU"] = text(label)
-	}
-	if flags != 0 {
-		field["Ff"] = types.Integer(flags)
+		group.flags |= flags
+		d["Parent"] = group.ref.String()
+		f.button(d, group.dict, fd)
+		widget := f.add(d.String()).String()
+		group.kids = append(group.kids, widget)
+		f.annots[fd.page] = append(f.annots[fd.page], widget)
+		return nil
 	}
 
-	ref, err := f.ctx.IndRefForNewObject(d)
-	if err != nil {
-		return err
-	}
-	if fd.Type == layout.FieldRadio {
-		kids := field["Kids"].(types.Array)
-		var parent types.Object
-		if len(kids) == 0 {
-			p, err := f.ctx.IndRefForNewObject(field)
-			if err != nil {
-				return err
-			}
-			parent = *p
-			f.fields = append(f.fields, *p)
-		} else {
-			first, err := f.ctx.DereferenceDict(kids[0])
-			if err != nil {
-				return err
-			}
-			parent = first["Parent"]
-		}
-		d["Parent"] = parent
-		field["Kids"] = append(kids, *ref)
-	} else {
-		f.fields = append(f.fields, *ref)
-	}
-
-	annots := types.Array{}
-	if old, ok := page.Find("Annots"); ok {
-		if annots, err = f.ctx.DereferenceArray(old); err != nil {
+	d["T"] = text(fd.Name)
+	switch fd.Type {
+	case layout.FieldText, layout.FieldSelect:
+		more, err := f.textField(d, fd)
+		if err != nil {
 			return err
 		}
+		flags |= more
+	case layout.FieldCheckbox:
+		d["FT"] = "/Btn"
+		f.button(d, d, fd)
+	case layout.FieldSignature:
+		d["FT"] = "/Sig"
 	}
-	page["Annots"] = append(annots, *ref)
-	page["Tabs"] = types.Name("R") // tab order: rows, then columns
+	if flags != 0 {
+		d["Ff"] = strconv.Itoa(flags)
+	}
+	widget := f.add(d.String()).String()
+	f.fields = append(f.fields, widget)
+	f.annots[fd.page] = append(f.annots[fd.page], widget)
 	return nil
 }
 
-func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
-	d["FT"] = types.Name("Tx")
+// textField sets the entries of a text field or select, and returns its flags.
+func (f *form) textField(d dict, fd placed) (flags int, err error) {
+	d["FT"] = "/Tx"
 	shown := fd.Value
 	if fd.Type == layout.FieldSelect {
-		d["FT"] = types.Name("Ch")
+		d["FT"] = "/Ch"
 		flags |= flagCombo
-		options := types.Array{}
+		var options []string
 		for _, o := range fd.Options {
 			if _, err := encode(o.Label); err != nil {
 				return 0, err
 			}
-			options = append(options, types.Array{text(o.Value), text(o.Label)})
+			options = append(options, array(text(o.Value), text(o.Label)))
 			if o.Value == fd.Value {
 				shown = o.Label
 			}
 		}
-		d["Opt"] = options
+		d["Opt"] = array(options...)
 	}
 	if fd.Multiline {
 		flags |= flagMultiline
@@ -350,7 +234,7 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 		flags |= flagPassword
 	}
 	if fd.MaxLength > 0 {
-		d["MaxLen"] = types.Integer(fd.MaxLength)
+		d["MaxLen"] = strconv.Itoa(fd.MaxLength)
 		if n := len([]rune(fd.Value)); n > fd.MaxLength {
 			return 0, fmt.Errorf("the value has %d characters, more than maxlength=%d", n, fd.MaxLength)
 		}
@@ -361,10 +245,10 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 	}
 	quad := map[string]int{"center": 1, "right": 2}[fd.Align]
 	if quad != 0 {
-		d["Q"] = types.Integer(quad)
+		d["Q"] = strconv.Itoa(quad)
 	}
 	style := fmt.Sprintf("/Helv %.2f Tf %s rg", fd.FontSize, rgb(fd.Color))
-	d["DA"] = types.StringLiteral(style)
+	d["DA"] = literal(style)
 
 	var content strings.Builder
 	fmt.Fprintf(&content, "/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style)
@@ -389,11 +273,7 @@ func (f *form) textField(d types.Dict, fd placed, flags int) (int, error) {
 		fmt.Fprintf(&content, "1 0 0 1 %.2f %.2f Tm <%X> Tj ", x, y, ln)
 		y -= lead
 	}
-	ap, err := f.stream(fd.w, fd.h, content.String()+"ET Q EMC")
-	if err != nil {
-		return 0, err
-	}
-	d["AP"] = types.Dict{"N": ap}
+	d["AP"] = dict{"N": f.appearance(fd.w, fd.h, content.String()+"ET Q EMC")}.String()
 	return flags, nil
 }
 
@@ -438,7 +318,7 @@ func (f *form) wrap(s string, fd placed) ([][]byte, error) {
 
 // button sets the appearance of a checkbox or radio button. The value goes to
 // field, which for radio buttons is the dictionary of the group.
-func (f *form) button(d, field types.Dict, fd placed) error {
+func (f *form) button(d, field dict, fd placed) {
 	w, h := fd.w, fd.h
 	var on, symbol string
 	color := rgb(fd.Color)
@@ -456,33 +336,22 @@ func (f *form) button(d, field types.Dict, fd placed) error {
 		on = fmt.Sprintf("q %s RG %.3f w 1 J 1 j %.3f %.3f m %.3f %.3f l %.3f %.3f l S Q", color,
 			math.Min(w, h)*0.14, w*0.2, h*0.5, w*0.42, h*0.25, w*0.82, h*0.78)
 	}
-	onRef, err := f.stream(w, h, on)
-	if err != nil {
-		return err
-	}
-	offRef, err := f.stream(w, h, "q Q")
-	if err != nil {
-		return err
-	}
-	state := types.Name(fd.Value)
+	state := fd.Value
 	if fd.Type == layout.FieldCheckbox {
 		// Apple's PDFKit loses the tick when it saves a checkbox whose "on"
 		// state has another name. The value goes to Opt instead.
 		state = "Yes"
 		if fd.Value != "on" {
-			field["Opt"] = types.Array{text(fd.Value)}
+			field["Opt"] = array(text(fd.Value))
 		}
+		field["V"] = "/Off"
 	}
-	d["AP"] = types.Dict{"N": types.Dict{string(state): onRef, "Off": offRef}}
-	d["MK"] = types.Dict{"CA": types.StringLiteral(symbol)}
-	d["DA"] = types.StringLiteral("/ZaDb 0 Tf " + color + " rg")
-	d["AS"] = types.Name("Off")
-	if fd.Type == layout.FieldCheckbox {
-		field["V"] = types.Name("Off")
-	}
+	d["AP"] = dict{"N": dict{state: f.appearance(w, h, on), "Off": f.appearance(w, h, "q Q")}.String()}.String()
+	d["MK"] = dict{"CA": literal(symbol)}.String()
+	d["DA"] = literal("/ZaDb 0 Tf " + color + " rg")
+	d["AS"] = "/Off"
 	if fd.Checked {
-		d["AS"] = state
-		field["V"] = state
+		d["AS"] = name(state)
+		field["V"] = name(state)
 	}
-	return nil
 }

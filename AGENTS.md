@@ -30,7 +30,7 @@ changes, also look at the PDFs in a real viewer.
 | `internal/css` | parses style sheets and values |
 | `internal/fonts` | finds fonts and measures text |
 | `internal/layout` | HTML and CSS to drawing operations per page; `attrs.go` lists the allowed attributes |
-| `internal/pdf` | draws with fpdf, then adds the form fields with pdfcpu |
+| `internal/pdf` | draws with fpdf, then adds links and form fields to its output; `file.go` writes the file |
 | `cmd/penready` | thin command line wrapper |
 | `testdata/pages` | test pages and reference images for `TestPages` |
 
@@ -48,8 +48,10 @@ changes, also look at the PDFs in a real viewer.
 ## Pitfalls
 
 - Layout works in points: 1 CSS px is 0.75 pt. The engine uses one endless page, and `paginate` cuts it into pages.
-- Create pdfcpu configurations with `model.NewStatelessConfiguration()`. The default one writes to the user's home
-  directory, and turning that off changes a global variable.
+- `internal/pdf/file.go` relies on how fpdf numbers and writes its objects, and fails if that changes. Run all tests after
+  an update of fpdf.
+- `read_test.go` is a strict PDF reader for the tests. It knows only what penready writes, so a new kind of object may
+  need an addition there.
 - The "on" state of check boxes must be named `Yes`. Apple's PDFKit loses the tick otherwise.
 - `SigFlags` is left out on purpose, because some tools take it as a sign that the document is already signed.
 

@@ -2,21 +2,16 @@ package penready
 
 import (
 	"bytes"
-	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"io"
 	"math"
-	"strconv"
-	"strings"
 
 	"codeberg.org/go-pdf/fpdf"
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
@@ -152,77 +147,64 @@ type state struct {
 }
 
 type renderer struct {
-	ctx   *model.Context
+	doc   *document
 	img   *image.RGBA
-	fonts map[types.IndirectRef]*glyphs
+	fonts map[pdfRef]*glyphs
 }
 
 // renderPages draws all pages of a PDF with the given number of pixels per point.
-func renderPages(ctx *model.Context, scale float64) ([]*image.RGBA, error) {
-	r := &renderer{ctx: ctx, fonts: map[types.IndirectRef]*glyphs{}}
+func renderPages(doc *document, scale float64) ([]*image.RGBA, error) {
+	r := &renderer{doc: doc, fonts: map[pdfRef]*glyphs{}}
 	var out []*image.RGBA
-	for i := 1; i <= ctx.PageCount; i++ {
-		page, _, attrs, err := ctx.PageDict(context.Background(), i, false)
+	for i, page := range doc.pages {
+		content, err := r.stream(page["Contents"])
 		if err != nil {
 			return nil, err
 		}
-		content, err := ctx.PageContent(page, i)
+		resources, err := doc.dict(page["Resources"])
 		if err != nil {
 			return nil, err
 		}
-		box := attrs.MediaBox
-		r.img = image.NewRGBA(image.Rect(0, 0, int(math.Round(box.Width()*scale)), int(math.Round(box.Height()*scale))))
+		box, err := doc.numbers(page["MediaBox"])
+		if err != nil || len(box) != 4 {
+			return nil, fmt.Errorf("page %d has the size %v", i+1, page["MediaBox"])
+		}
+		r.img = image.NewRGBA(image.Rect(0, 0, int(math.Round((box[2]-box[0])*scale)), int(math.Round((box[3]-box[1])*scale))))
 		draw.Draw(r.img, r.img.Rect, image.White, image.Point{}, draw.Src)
 		s := state{
-			ctm:       matrix{scale, 0, 0, -scale, -box.LL.X * scale, box.UR.Y * scale},
+			ctm:       matrix{scale, 0, 0, -scale, -box[0] * scale, box[3] * scale},
 			fill:      color.RGBA{A: 255},
 			stroke:    color.RGBA{A: 255},
 			lineWidth: 1, clip: r.img.Rect,
 		}
-		if err := r.run(content, attrs.Resources, s); err != nil {
-			return nil, fmt.Errorf("page %d: %w", i, err)
+		if err := r.run(content, resources, s); err != nil {
+			return nil, fmt.Errorf("page %d: %w", i+1, err)
 		}
 		if err := r.annotations(page, s); err != nil {
-			return nil, fmt.Errorf("page %d: %w", i, err)
+			return nil, fmt.Errorf("page %d: %w", i+1, err)
 		}
 		out = append(out, r.img)
 	}
 	return out, nil
 }
 
-func (r *renderer) numbers(o types.Object) ([]float64, error) {
-	a, err := r.ctx.DereferenceArray(o)
-	if err != nil {
-		return nil, err
-	}
-	var out []float64
-	for _, v := range a {
-		n, err := r.ctx.DereferenceNumber(v)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, n)
-	}
-	return out, nil
-}
-
-func (r *renderer) annotations(page types.Dict, s state) error {
-	annots, err := r.ctx.DereferenceArray(page["Annots"])
+func (r *renderer) annotations(page pdfDict, s state) error {
+	annots, err := r.doc.array(page["Annots"])
 	if err != nil {
 		return err
 	}
 	for _, o := range annots {
-		d, err := r.ctx.DereferenceDict(o)
+		d, err := r.doc.dict(o)
 		if err != nil {
 			return err
 		}
 		switch d["Subtype"] {
-		case types.Name("Link"):
+		case pdfName("Link"):
 			// Without this entry, viewers draw a frame around the link.
-			if b, err := r.numbers(d["Border"]); err != nil || len(b) != 3 || b[2] != 0 {
+			if b, err := r.doc.numbers(d["Border"]); err != nil || len(b) != 3 || b[2] != 0 {
 				return fmt.Errorf("a link has the border %v", d["Border"])
 			}
-		case types.Name("Widget"):
+		case pdfName("Widget"):
 			if err := r.widget(d, s); err != nil {
 				return fmt.Errorf("field: %w", err)
 			}
@@ -233,43 +215,40 @@ func (r *renderer) annotations(page types.Dict, s state) error {
 	return nil
 }
 
-func (r *renderer) widget(d types.Dict, s state) error {
+func (r *renderer) widget(d pdfDict, s state) error {
 	if d["AP"] == nil {
-		if d["FT"] == types.Name("Sig") {
+		if d["FT"] == pdfName("Sig") {
 			return nil // empty signature fields have no appearance
 		}
 		return errors.New("no appearance")
 	}
-	ap, err := r.ctx.DereferenceDict(d["AP"])
-	if err != nil {
-		return err
-	}
-	normal, err := r.ctx.Dereference(ap["N"])
+	ap, err := r.doc.dict(d["AP"])
 	if err != nil {
 		return err
 	}
 	ref := ap["N"]
-	if states, ok := normal.(types.Dict); ok {
-		as, _ := d["AS"].(types.Name)
-		if ref, ok = states[as.Value()]; !ok {
+	if states, ok := r.doc.get(ref).(pdfDict); ok {
+		as, _ := d["AS"].(pdfName)
+		if ref, ok = states[string(as)]; !ok {
 			return fmt.Errorf("no appearance for the state %q", as)
 		}
 	}
-	form, _, err := r.ctx.DereferenceStreamDict(ref)
+	form, err := r.doc.stream(ref)
 	if err != nil {
 		return err
 	}
 	if form == nil {
 		return errors.New("the appearance is missing")
 	}
-	if err := form.DecodeWithLimit(maxStream); err != nil {
-		return err
-	}
-	rect, err := r.numbers(d["Rect"])
+	content, err := form.content()
 	if err != nil {
 		return err
 	}
-	box, err := r.numbers(form.Dict["BBox"])
+	rect, err := r.doc.numbers(d["Rect"])
+	if err != nil {
+		return err
+	}
+	box, err := r.doc.numbers(form.pdfDict["BBox"])
 	if err != nil {
 		return err
 	}
@@ -279,11 +258,11 @@ func (r *renderer) widget(d types.Dict, s state) error {
 	sx, sy := (rect[2]-rect[0])/(box[2]-box[0]), (rect[3]-rect[1])/(box[3]-box[1])
 	s.ctm = matrix{sx, 0, 0, sy, rect[0] - box[0]*sx, rect[1] - box[1]*sy}.mul(s.ctm)
 	s.clip = s.clip.Intersect(pixels(rectangle(box[0], box[1], box[2]-box[0], box[3]-box[1]).transform(s.ctm)))
-	resources, err := r.ctx.DereferenceDict(form.Dict["Resources"])
+	resources, err := r.doc.dict(form.pdfDict["Resources"])
 	if err != nil {
 		return err
 	}
-	return r.run(form.Content, resources, s)
+	return r.run(content, resources, s)
 }
 
 func rectangle(x, y, w, h float64) path {
@@ -404,7 +383,7 @@ func outline(p path, width float64, roundCap bool) path {
 }
 
 // run executes a content stream.
-func (r *renderer) run(content []byte, resources types.Dict, s state) error {
+func (r *renderer) run(content []byte, resources pdfDict, s state) error {
 	tokens, err := scan(content)
 	if err != nil {
 		return err
@@ -437,9 +416,9 @@ func (r *renderer) run(content []byte, resources types.Dict, s state) error {
 			case float64:
 				ok = want[i] == 'n'
 				n = append(n, a)
-			case types.Name:
+			case pdfName:
 				ok = want[i] == '/'
-				name = a.Value()
+				name = string(a)
 			case string:
 				ok = want[i] == 's'
 				str = a
@@ -584,19 +563,19 @@ func (r *renderer) text(str string, m matrix, s state) (matrix, error) {
 }
 
 // resource looks up a reference, for example to a font, by its name.
-func (r *renderer) resource(resources types.Dict, category, name string) (types.IndirectRef, error) {
-	d, err := r.ctx.DereferenceDict(resources[category])
+func (r *renderer) resource(resources pdfDict, category, name string) (pdfRef, error) {
+	d, err := r.doc.dict(resources[category])
 	if err != nil {
-		return types.IndirectRef{}, err
+		return 0, err
 	}
-	ref, ok := d[name].(types.IndirectRef)
+	ref, ok := d[name].(pdfRef)
 	if !ok {
 		return ref, errors.New("not in the resources")
 	}
 	return ref, nil
 }
 
-func (r *renderer) font(resources types.Dict, name string) (*glyphs, error) {
+func (r *renderer) font(resources pdfDict, name string) (*glyphs, error) {
 	ref, err := r.resource(resources, "Font", name)
 	if err != nil {
 		return nil, err
@@ -604,15 +583,15 @@ func (r *renderer) font(resources types.Dict, name string) (*glyphs, error) {
 	if g, ok := r.fonts[ref]; ok {
 		return g, nil
 	}
-	d, err := r.ctx.DereferenceDict(ref)
+	d, err := r.doc.dict(ref)
 	if err != nil {
 		return nil, err
 	}
 	var g *glyphs
 	switch {
-	case d["Subtype"] == types.Name("Type0") && d["Encoding"] == types.Name("Identity-H"):
+	case d["Subtype"] == pdfName("Type0") && d["Encoding"] == pdfName("Identity-H"):
 		g, err = r.embeddedFont(d)
-	case d["Subtype"] == types.Name("Type1") && d["BaseFont"] == types.Name("Helvetica"):
+	case d["Subtype"] == pdfName("Type1") && d["BaseFont"] == pdfName("Helvetica"):
 		g, err = r.helvetica(d)
 	default:
 		err = fmt.Errorf("not supported: %v", d)
@@ -625,30 +604,27 @@ func (r *renderer) font(resources types.Dict, name string) (*glyphs, error) {
 	return g, nil
 }
 
-func (r *renderer) stream(o types.Object) ([]byte, error) {
-	sd, _, err := r.ctx.DereferenceStreamDict(o)
+func (r *renderer) stream(o any) ([]byte, error) {
+	s, err := r.doc.stream(o)
 	if err != nil {
 		return nil, err
 	}
-	if sd == nil {
+	if s == nil {
 		return nil, errors.New("a stream is missing")
 	}
-	if err := sd.DecodeWithLimit(maxStream); err != nil {
-		return nil, err
-	}
-	return sd.Content, nil
+	return s.content()
 }
 
-func (r *renderer) embeddedFont(d types.Dict) (*glyphs, error) {
-	list, err := r.ctx.DereferenceArray(d["DescendantFonts"])
+func (r *renderer) embeddedFont(d pdfDict) (*glyphs, error) {
+	list, err := r.doc.array(d["DescendantFonts"])
 	if err != nil || len(list) != 1 {
 		return nil, fmt.Errorf("descendant fonts %v: %w", list, err)
 	}
-	cid, err := r.ctx.DereferenceDict(list[0])
+	cid, err := r.doc.dict(list[0])
 	if err != nil {
 		return nil, err
 	}
-	descriptor, err := r.ctx.DereferenceDict(cid["FontDescriptor"])
+	descriptor, err := r.doc.dict(cid["FontDescriptor"])
 	if err != nil {
 		return nil, err
 	}
@@ -689,19 +665,19 @@ func (r *renderer) embeddedFont(d types.Dict) (*glyphs, error) {
 }
 
 // widths reads the W array of a font: c [w1 w2 ...] or first last w.
-func (r *renderer) widths(o types.Object) (map[int]float64, error) {
-	a, err := r.ctx.DereferenceArray(o)
+func (r *renderer) widths(o any) (map[int]float64, error) {
+	a, err := r.doc.array(o)
 	if err != nil {
 		return nil, err
 	}
 	out := map[int]float64{}
 	for len(a) >= 2 {
-		first, err := r.ctx.DereferenceNumber(a[0])
-		if err != nil {
-			return nil, err
+		first, ok := a[0].(float64)
+		if !ok {
+			return nil, fmt.Errorf("unexpected %v in the widths", a[0])
 		}
-		if list, ok := a[1].(types.Array); ok {
-			ws, err := r.numbers(list)
+		if list, ok := a[1].(pdfArray); ok {
+			ws, err := r.doc.numbers(list)
 			if err != nil {
 				return nil, err
 			}
@@ -714,7 +690,7 @@ func (r *renderer) widths(o types.Object) (map[int]float64, error) {
 		if len(a) < 3 {
 			break
 		}
-		n, err := r.numbers(a[1:3])
+		n, err := r.doc.numbers(a[1:3])
 		if err != nil {
 			return nil, err
 		}
@@ -730,7 +706,7 @@ func (r *renderer) widths(o types.Object) (map[int]float64, error) {
 }
 
 // helvetica returns the Go font with the encoding and widths of Helvetica.
-func (r *renderer) helvetica(d types.Dict) (*glyphs, error) {
+func (r *renderer) helvetica(d pdfDict) (*glyphs, error) {
 	f, err := sfnt.Parse(goregular.TTF)
 	if err != nil {
 		return nil, err
@@ -742,14 +718,14 @@ func (r *renderer) helvetica(d types.Dict) (*glyphs, error) {
 			names[name] = sfnt.GlyphIndex(i)
 		}
 	}
-	enc, err := r.ctx.DereferenceDict(d["Encoding"])
+	enc, err := r.doc.dict(d["Encoding"])
 	if err != nil {
 		return nil, err
 	}
-	if enc["BaseEncoding"] != types.Name("WinAnsiEncoding") {
+	if enc["BaseEncoding"] != pdfName("WinAnsiEncoding") {
 		return nil, fmt.Errorf("encoding %v is not supported", enc)
 	}
-	differences, err := r.ctx.DereferenceArray(enc["Differences"])
+	differences, err := r.doc.array(enc["Differences"])
 	if err != nil {
 		return nil, err
 	}
@@ -757,10 +733,10 @@ func (r *renderer) helvetica(d types.Dict) (*glyphs, error) {
 	code := 0
 	for _, o := range differences {
 		switch o := o.(type) {
-		case types.Integer:
-			code = o.Value()
-		case types.Name:
-			named[code] = o.Value()
+		case float64:
+			code = int(o)
+		case pdfName:
+			named[code] = string(o)
 			code++
 		default:
 			return nil, fmt.Errorf("unexpected %v in the encoding", o)
@@ -800,7 +776,7 @@ func (r *renderer) helvetica(d types.Dict) (*glyphs, error) {
 	return g, nil
 }
 
-func (r *renderer) image(resources types.Dict, name string, s state) error {
+func (r *renderer) image(resources pdfDict, name string, s state) error {
 	ref, err := r.resource(resources, "XObject", name)
 	if err != nil {
 		return err
@@ -820,22 +796,23 @@ func (r *renderer) image(resources types.Dict, name string, s state) error {
 	return nil
 }
 
-func (r *renderer) pixels(o types.Object) (*image.NRGBA, error) {
-	sd, _, err := r.ctx.DereferenceStreamDict(o)
+func (r *renderer) pixels(o any) (*image.NRGBA, error) {
+	sd, err := r.doc.stream(o)
 	if err != nil {
 		return nil, err
 	}
 	if sd == nil {
 		return nil, errors.New("missing")
 	}
-	w, h := sd.IntEntry("Width"), sd.IntEntry("Height")
-	bits := sd.IntEntry("BitsPerComponent")
-	if w == nil || h == nil || bits == nil || *bits != 8 || sd.Dict["Mask"] != nil || sd.Dict["Decode"] != nil {
-		return nil, fmt.Errorf("not supported: %v", sd.Dict)
+	d := sd.pdfDict
+	w, _ := d["Width"].(float64)
+	h, _ := d["Height"].(float64)
+	if w < 1 || h < 1 || d["BitsPerComponent"] != 8.0 || d["Mask"] != nil || d["Decode"] != nil {
+		return nil, fmt.Errorf("not supported: %v", d)
 	}
-	out := image.NewNRGBA(image.Rect(0, 0, *w, *h))
-	if sd.HasSoleFilterNamed("DCTDecode") {
-		img, err := jpeg.Decode(bytes.NewReader(sd.Raw))
+	out := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
+	if d["Filter"] == pdfName("DCTDecode") {
+		img, err := jpeg.Decode(bytes.NewReader(sd.raw))
 		if err != nil {
 			return nil, err
 		}
@@ -843,8 +820,8 @@ func (r *renderer) pixels(o types.Object) (*image.NRGBA, error) {
 	} else if err := r.samples(out, sd); err != nil {
 		return nil, err
 	}
-	if sd.Dict["SMask"] != nil {
-		mask, err := r.pixels(sd.Dict["SMask"])
+	if d["SMask"] != nil {
+		mask, err := r.pixels(d["SMask"])
 		if err != nil {
 			return nil, fmt.Errorf("mask: %w", err)
 		}
@@ -858,31 +835,31 @@ func (r *renderer) pixels(o types.Object) (*image.NRGBA, error) {
 	return out, nil
 }
 
-func (r *renderer) samples(out *image.NRGBA, sd *types.StreamDict) error {
-	if err := sd.DecodeWithLimit(maxStream); err != nil {
+func (r *renderer) samples(out *image.NRGBA, sd *pdfStream) error {
+	content, err := sd.content()
+	if err != nil {
 		return err
 	}
-	n := map[types.Object]int{types.Name("DeviceGray"): 1, types.Name("DeviceRGB"): 3}
+	n := map[any]int{pdfName("DeviceGray"): 1, pdfName("DeviceRGB"): 3}
 	var palette []byte
 	size := 0
-	if cs, ok := sd.Dict["ColorSpace"].(types.Array); ok {
-		if len(cs) != 4 || cs[0] != types.Name("Indexed") || cs[1] != types.Name("DeviceRGB") {
+	if cs, ok := sd.pdfDict["ColorSpace"].(pdfArray); ok {
+		if len(cs) != 4 || cs[0] != pdfName("Indexed") || cs[1] != pdfName("DeviceRGB") {
 			return fmt.Errorf("color space %v is not supported", cs)
 		}
-		var err error
 		if palette, err = r.stream(cs[3]); err != nil {
 			return err
 		}
 		size = 1
-	} else if name, ok := sd.Dict["ColorSpace"].(types.Name); ok {
+	} else if name, ok := sd.pdfDict["ColorSpace"].(pdfName); ok {
 		size = n[name]
 	}
 	count := out.Rect.Dx() * out.Rect.Dy()
-	if size == 0 || len(sd.Content) != size*count {
-		return fmt.Errorf("%d bytes for %v", len(sd.Content), sd.Dict)
+	if size == 0 || len(content) != size*count {
+		return fmt.Errorf("%d bytes for %v", len(content), sd.pdfDict)
 	}
 	for i := range count {
-		v := sd.Content[i*size : (i+1)*size]
+		v := content[i*size : (i+1)*size]
 		if palette != nil {
 			at := 3 * int(v[0])
 			if at+3 > len(palette) {
@@ -898,83 +875,18 @@ func (r *renderer) samples(out *image.NRGBA, sd *types.StreamDict) error {
 	return nil
 }
 
-// maxStream is the highest number of bytes in a decoded stream.
-const maxStream = 64 << 20
-
-type operator string
-
-// scan splits a content stream into float64, types.Name, string and operator.
+// scan splits a content stream into tokens.
 func scan(b []byte) ([]any, error) {
-	const space, special = "\x00\t\n\f\r ", "()<>[]{}/%"
+	l := &lexer{b: b}
 	var out []any
-	for i := 0; i < len(b); {
-		switch c := b[i]; {
-		case strings.IndexByte(space, c) >= 0:
-			i++
-		case c == '(':
-			var s []byte
-			depth := 1
-			for i++; ; i++ {
-				if i >= len(b) {
-					return nil, errors.New("a string does not end")
-				}
-				c := b[i]
-				switch c {
-				case '\\':
-					i++
-					if i >= len(b) {
-						return nil, errors.New("a string does not end")
-					}
-					e, ok := map[byte]byte{'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'f': '\f', '(': '(', ')': ')', '\\': '\\'}[b[i]]
-					if !ok {
-						return nil, fmt.Errorf("escape sequence \\%c is not supported", b[i])
-					}
-					s = append(s, e)
-					continue
-				case '\r':
-					// The PDF standard reads unescaped line ends as \n.
-					c = '\n'
-					if i+1 < len(b) && b[i+1] == '\n' {
-						i++
-					}
-				case '(':
-					depth++
-				case ')':
-					depth--
-				}
-				if depth == 0 {
-					i++
-					break
-				}
-				s = append(s, c)
-			}
-			out = append(out, string(s))
-		case c == '<':
-			end := bytes.IndexByte(b[i:], '>')
-			if end < 0 {
-				return nil, errors.New("a string does not end")
-			}
-			s, err := hex.DecodeString(string(b[i+1 : i+end]))
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, string(s))
-			i += end + 1
-		default:
-			start := i
-			i++
-			for i < len(b) && strings.IndexByte(space+special, b[i]) < 0 {
-				i++
-			}
-			word := string(b[start:i])
-			if name, ok := strings.CutPrefix(word, "/"); ok {
-				out = append(out, types.Name(name))
-			} else if n, err := strconv.ParseFloat(word, 64); err == nil {
-				out = append(out, n)
-			} else {
-				out = append(out, operator(word))
-			}
+	for {
+		tok, err := l.next()
+		if errors.Is(err, io.EOF) {
+			return out, nil
 		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tok)
 	}
-	return out, nil
 }

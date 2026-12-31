@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"codeberg.org/go-pdf/fpdf"
@@ -30,11 +31,8 @@ func Write(w io.Writer, doc *layout.Document, set *fonts.Set) error {
 	f.SetAutoPageBreak(false, 0)
 	f.SetTitle(doc.Title, true)
 	f.SetCreator("penready", true)
-	if doc.Lang != "" {
-		f.SetLang(doc.Lang)
-	}
 
-	d := &drawer{Fpdf: f, fonts: map[string]bool{}, images: map[*layout.Image]string{}, links: map[string]int{}}
+	d := &drawer{Fpdf: f, fonts: map[string]bool{}, images: map[*layout.Image]string{}, targets: map[string]target{}}
 	anchorFace, err := set.Find([]string{fonts.DefaultFamily}, false, false)
 	if err != nil {
 		return err
@@ -58,24 +56,85 @@ func Write(w io.Writer, doc *layout.Document, set *fonts.Set) error {
 	if err := f.Output(&buf); err != nil {
 		return fmt.Errorf("pdf: %w", err)
 	}
-	return finish(w, buf.Bytes(), doc.Height, d.fields)
+	out, err := parse(buf.Bytes())
+	if err != nil {
+		return fmt.Errorf("pdf: %w", err)
+	}
+	if err := d.interactive(out, doc); err != nil {
+		return err
+	}
+	return out.writeTo(w)
+}
+
+// interactive adds what is not drawn: the language, links and form fields.
+func (d *drawer) interactive(out *file, doc *layout.Document) error {
+	if doc.Lang != "" {
+		// fpdf does not escape the language.
+		if err := out.extend(out.root, "Catalog", dict{"Lang": text(doc.Lang)}); err != nil {
+			return fmt.Errorf("pdf: %w", err)
+		}
+	}
+	// fpdf writes links directly into the page, but the PDF standard requires
+	// annotations to be objects of their own.
+	annots := map[int][]string{}
+	for _, l := range d.links {
+		y := doc.Height - l.Y
+		a := dict{
+			"Type": "/Annot", "Subtype": "/Link", "Border": "[0 0 0]", "Rect": numbers(l.X, y-l.H, l.X+l.W, y),
+		}
+		if id, ok := strings.CutPrefix(l.Ref, "#"); ok {
+			t, ok := d.targets[id]
+			if !ok {
+				return fmt.Errorf("pdf: the link target %q is missing", id)
+			}
+			a["Dest"] = fmt.Sprintf("[%s /XYZ 0 %.2f null]", page(t.page), doc.Height-t.y)
+		} else {
+			a["A"] = dict{"S": "/URI", "URI": literal(l.Ref)}.String()
+		}
+		annots[l.page] = append(annots[l.page], out.add(a.String()).String())
+	}
+	var fields map[int][]string
+	if len(d.fields) > 0 {
+		var err error
+		if fields, err = addFields(out, doc.Height, d.fields); err != nil {
+			return err
+		}
+	}
+	for n := 1; n <= len(doc.Pages); n++ {
+		all := slices.Concat(annots[n], fields[n])
+		if len(all) == 0 {
+			continue
+		}
+		entries := dict{"Annots": array(all...)}
+		if len(fields[n]) > 0 {
+			entries["Tabs"] = "/R" // tab order: rows, then columns
+		}
+		if err := out.extend(page(n), "Page", entries); err != nil {
+			return fmt.Errorf("pdf: %w", err)
+		}
+	}
+	return nil
+}
+
+// link is a link on a page.
+type link struct {
+	layout.Op
+	page int // from 1
+}
+
+// target is a position that links lead to.
+type target struct {
+	page int // from 1
+	y    float64
 }
 
 type drawer struct {
 	*fpdf.Fpdf
-	fonts  map[string]bool
-	images map[*layout.Image]string
-	links  map[string]int
-	fields []placed
-}
-
-func (d *drawer) linkID(name string) int {
-	id, ok := d.links[name]
-	if !ok {
-		id = d.AddLink()
-		d.links[name] = id
-	}
-	return id
+	fonts   map[string]bool
+	images  map[*layout.Image]string
+	links   []link
+	targets map[string]target
+	fields  []placed
 }
 
 func (d *drawer) text(op layout.Op) {
@@ -120,13 +179,9 @@ func (d *drawer) draw(page int, op layout.Op) {
 			d.ImageOptions(name, op.X, op.Y, op.W, op.H, false, opt, 0, "")
 		}
 	case layout.OpLink:
-		if id, ok := strings.CutPrefix(op.Ref, "#"); ok {
-			d.Link(op.X, op.Y, op.W, op.H, d.linkID(id))
-		} else {
-			d.LinkString(op.X, op.Y, op.W, op.H, op.Ref)
-		}
+		d.links = append(d.links, link{op, page})
 	case layout.OpTarget:
-		d.SetLink(d.linkID(op.Ref), op.Y, page)
+		d.targets[op.Ref] = target{page, op.Y}
 	case layout.OpField:
 		d.fields = append(d.fields, placed{op.Field, page, op.X, op.Y, op.W, op.H})
 	}
