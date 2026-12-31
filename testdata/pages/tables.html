@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<title>Tables</title>
+<style>
+  @page { size: 260pt 240pt; margin: 12pt }
+  body { font-size: 9pt }
+  table { width: 100%; margin-bottom: 8pt }
+  td, th { border: 1px solid #404040; padding: 2pt 4pt; text-align: left }
+  .lines { border-collapse: collapse }
+  .lines thead tr { background: #d0e0ff }
+  .odd { background: #f0f0d0 }
+  .top { vertical-align: top }
+</style>
+<table>
+  <tr><td rowspan="2">Hosting</td><td>Server</td><td>40</td></tr>
+  <tr><td>Backups</td><td>10</td></tr>
+  <tr><td colspan="2" rowspan="2" style="background: #ffd0d0">two by two</td><td>1</td></tr>
+  <tr><td>2</td></tr>
+</table>
+<table class="lines">
+  <thead>
+    <tr><th rowspan="2">Item</th><th colspan="2">Price</th></tr>
+    <tr><th>once</th><th>monthly</th></tr>
+  </thead>
+  <tr class="odd"><td rowspan="3">middle</td><td>1</td><td>2</td></tr>
+  <tr><td>3</td><td rowspan="2" class="top" style="border: 2pt solid #c00000">top</td></tr>
+  <tr class="odd"><td>4</td></tr>
+  <tr><td rowspan="2">This text is so long that it makes both of its rows higher than they would be without it, and is still shown in full</td><td>5</td><td>6</td></tr>
+  <tr><td>7</td><td>8</td></tr>
+  <tr class="odd"><td rowspan="3">next page</td><td>9</td><td>10</td></tr>
+  <tr class="odd"><td>11</td><td>12</td></tr>
+  <tr class="odd"><td>13</td><td>14</td></tr>
+</table>

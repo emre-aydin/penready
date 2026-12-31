@@ -2,6 +2,8 @@ package layout
 
 import (
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/emre-aydin/penready/internal/css"
 )
@@ -9,13 +11,20 @@ import (
 type tableRow struct {
 	box, group *box
 	cells      []*box
-	cols       []int // first column of each cell
 	head       bool
+	// first and last are the rows that cells with rowspan join with this one.
+	first, last int
 }
 
 type table struct {
 	rows []tableRow
 	cols int
+	grid [][]*box // the cell at each row and column, or nil
+}
+
+// startsAbove reports whether a place is covered by a cell of a row above.
+func (t *table) startsAbove(r, col int) bool {
+	return r > 0 && t.grid[r][col] != nil && t.grid[r][col] == t.grid[r-1][col]
 }
 
 // table collects the rows in display order and resolves collapsed borders.
@@ -23,15 +32,11 @@ func (e *engine) table(b *box) *table {
 	t := &table{}
 	var head, body, foot []tableRow
 	addRow := func(dst *[]tableRow, r, group *box) {
-		row := tableRow{box: r, group: group, head: group != nil && group.style.Display == "table-header-group"}
-		col := 0
 		for _, c := range r.children {
-			row.cells = append(row.cells, c)
-			row.cols = append(row.cols, col)
-			col += c.colspan
+			t.cols = max(t.cols, c.col+c.colspan)
 		}
-		t.cols = max(t.cols, col)
-		*dst = append(*dst, row)
+		*dst = append(*dst, tableRow{box: r, group: group, cells: r.children,
+			head: group != nil && group.style.Display == "table-header-group"})
 	}
 	for _, c := range b.children {
 		if c.kind == kindRow {
@@ -50,6 +55,27 @@ func (e *engine) table(b *box) *table {
 		}
 	}
 	t.rows = append(append(head, body...), foot...)
+	t.grid = make([][]*box, len(t.rows))
+	for r := range t.rows {
+		t.grid[r] = make([]*box, t.cols)
+	}
+	first, last := 0, 0
+	for r := range t.rows {
+		if r > last {
+			first, last = r, r
+		}
+		for _, c := range t.rows[r].cells {
+			last = max(last, r+c.rowspan-1)
+			for i := range c.rowspan {
+				for k := range c.colspan {
+					t.grid[r+i][c.col+k] = c
+				}
+			}
+		}
+		for i := first; i <= last; i++ {
+			t.rows[i].first, t.rows[i].last = first, last
+		}
+	}
 	if b.style.Collapse {
 		if _, done := e.borders[b]; !done {
 			e.collapseBorders(b, t)
@@ -70,19 +96,12 @@ func wider(a, b Border) Border {
 func (e *engine) collapseBorders(b *box, t *table) {
 	outer := b.style.Border
 	e.borders[b] = [4]Border{}
-	grid := make([][]*box, len(t.rows))
+	grid := t.grid
 	for r, row := range t.rows {
-		grid[r] = make([]*box, t.cols)
-		for i, c := range row.cells {
-			for k := range c.colspan {
-				grid[r][row.cols[i]+k] = c
-			}
-		}
-	}
-	for r, row := range t.rows {
-		for i, c := range row.cells {
+		for _, c := range row.cells {
 			res := c.style.Border
-			first, next := row.cols[i], row.cols[i]+c.colspan
+			first, next := c.col, c.col+c.colspan
+			below := r + c.rowspan
 			if first == 0 {
 				res[left] = wider(res[left], outer[left])
 			} else {
@@ -90,8 +109,12 @@ func (e *engine) collapseBorders(b *box, t *table) {
 			}
 			if next >= t.cols {
 				res[right] = wider(res[right], outer[right])
-			} else if n := grid[r][next]; n != nil {
-				res[right] = wider(res[right], n.style.Border[left])
+			} else {
+				for i := r; i < below; i++ {
+					if n := grid[i][next]; n != nil {
+						res[right] = wider(res[right], n.style.Border[left])
+					}
+				}
 			}
 			if r == 0 {
 				res[top] = wider(res[top], outer[top])
@@ -102,11 +125,11 @@ func (e *engine) collapseBorders(b *box, t *table) {
 					res[top] = c.style.Border[top]
 				}
 			}
-			if r == len(t.rows)-1 {
+			if below == len(t.rows) {
 				res[bottom] = wider(res[bottom], outer[bottom])
 			} else {
 				for col := first; col < next; col++ {
-					if n := grid[r+1][col]; n != nil {
+					if n := grid[below][col]; n != nil {
 						res[bottom] = wider(res[bottom], n.style.Border[top])
 					}
 				}
@@ -134,12 +157,12 @@ func (e *engine) columns(b *box, t *table) []column {
 	gap := b.spacing()
 	for pass := range 2 { // cells that span columns come second
 		for _, row := range t.rows {
-			for i, c := range row.cells {
+			for _, c := range row.cells {
 				if (c.colspan > 1) != (pass == 1) {
 					continue
 				}
 				m := e.minMax(c)
-				span := cols[row.cols[i] : row.cols[i]+c.colspan]
+				span := cols[c.col : c.col+c.colspan]
 				if c.colspan == 1 {
 					col := &span[0]
 					col.lo, col.hi = math.Max(col.lo, m[0]), math.Max(col.hi, m[1])
@@ -239,44 +262,98 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		h      float64
 	}
 	geo := make([]geometry, len(t.rows))
-	var headH float64
-	heads := 0
+	type span struct {
+		row  int
+		cell *box
+		w    float64
+	}
+	var spans []span
 	for r, row := range t.rows {
 		g := &geo[r]
-		for i, c := range row.cells {
-			cw := xs[row.cols[i]+c.colspan] - xs[row.cols[i]] - gap
-			g.xs = append(g.xs, xs[row.cols[i]])
+		for _, c := range row.cells {
+			cw := xs[c.col+c.colspan] - xs[c.col] - gap
+			g.xs = append(g.xs, xs[c.col])
 			g.ws = append(g.ws, cw)
-			g.h = math.Max(g.h, e.measure(c, cw).height)
+			if c.rowspan == 1 {
+				g.h = math.Max(g.h, e.measure(c, cw).height)
+			} else {
+				spans = append(spans, span{r, c, cw})
+			}
 		}
 		if !row.box.style.Height.Auto {
 			g.h = math.Max(g.h, row.box.style.Height.Value)
 		}
+	}
+	// height returns the height of rows with the gaps between them.
+	height := func(first, last int) float64 {
+		h := gap * float64(last-first)
+		for _, g := range geo[first : last+1] {
+			h += g.h
+		}
+		return h
+	}
+	// Make rows higher if a cell with rowspan needs it, small ones first.
+	slices.SortStableFunc(spans, func(a, b span) int { return a.cell.rowspan - b.cell.rowspan })
+	for _, s := range spans {
+		last := s.row + s.cell.rowspan - 1
+		missing := e.measure(s.cell, s.w).height - height(s.row, last)
+		if missing <= 0 {
+			continue
+		}
+		rows := geo[s.row : last+1]
+		sum := height(s.row, last) - gap*float64(len(rows)-1)
+		for i := range rows {
+			share := 1 / float64(len(rows))
+			if sum > 0 {
+				share = rows[i].h / sum
+			}
+			rows[i].h += missing * share
+		}
+	}
+	var headH float64
+	heads := 0
+	for r, row := range t.rows {
 		if row.head {
-			headH += g.h + gap
+			headH += geo[r].h + gap
 			heads++
 		}
 	}
 	draw := func(r int, y float64) float64 {
 		row, g := t.rows[r], geo[r]
+		joined := row.first < row.last
 		bg := row.box.style.Background
 		if bg.Transparent && row.group != nil {
 			bg = row.group.style.Background
 		}
-		at := len(e.ops)
 		if row.box.id != "" {
 			e.ops = append(e.ops, Op{Kind: OpTarget, X: x, Y: y, Ref: row.box.id})
-			at++
 		}
-		e.ops = append(e.ops, Op{Kind: opBox, X: xs[0], Y: y, W: xs[t.cols] - gap - xs[0], Color: bg})
-		under := []int{at}
+		var under []int
+		for col := 0; col < t.cols; {
+			// Leave out the places of cells that belong to a row above.
+			from := col
+			for col < t.cols && !t.startsAbove(r, col) {
+				col++
+			}
+			if col > from {
+				under = append(under, len(e.ops))
+				e.ops = append(e.ops, Op{Kind: opBox, X: xs[from], Y: y, W: xs[col] - gap - xs[from], Color: bg})
+			}
+			col++
+		}
+		for i, c := range row.cells {
+			if c.rowspan > 1 {
+				e.ops = append(e.ops, Op{Kind: opBox, X: g.xs[i], Y: y, W: g.ws[i], H: height(r, r+c.rowspan-1), Color: bg})
+			}
+		}
 		if gap == 0 {
 			// One background for neighbors of the same color, because
 			// viewers show a thin line between rectangles that only touch.
 			for i := 0; i < len(row.cells); {
 				j := i + 1
 				bg := row.cells[i].style.Background
-				for j < len(row.cells) && row.cells[j].style.Background == bg {
+				for j < len(row.cells) && row.cells[j].style.Background == bg && row.cells[j-1].rowspan == 1 &&
+					row.cells[j].rowspan == 1 && row.cells[j].col == row.cells[j-1].col+row.cells[j-1].colspan {
 					j++
 				}
 				if j > i+1 && !bg.Transparent {
@@ -286,7 +363,15 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 				i = j
 			}
 		}
-		end := e.row(row.cells, g.xs, g.ws, y, g.h)
+		end := y + g.h
+		if joined {
+			// These rows are never split, so each cell has a fixed height.
+			for i, c := range row.cells {
+				e.row([]*box{c}, g.xs[i:i+1], g.ws[i:i+1], y, height(r, r+c.rowspan-1))
+			}
+		} else {
+			end = e.row(row.cells, g.xs, g.ws, y, g.h)
+		}
 		for _, i := range under {
 			e.ops[i].H = end - y
 		}
@@ -295,12 +380,33 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 
 	y += gap
 	for r, row := range t.rows {
-		need := geo[r].h
-		if r == 0 && heads > 0 && len(t.rows) > heads {
-			need = headH + geo[heads].h // keep the header with the first row
+		if r > row.first {
+			// Rows that are joined by a cell stay together.
+			if row.box.style.BreakBefore {
+				e.problems.add("a page break between rows that are joined by rowspan is not supported")
+			}
+			y = draw(r, y) + gap
+			continue
 		}
-		if row.box.style.KeepNext && r+1 < len(t.rows) {
-			need += gap + geo[r+1].h
+		need := height(r, row.last)
+		if row.first < row.last && e.paged {
+			total := need
+			if !row.head && headH < e.pageH/2 {
+				total += headH // it is repeated
+			}
+			if total > e.pageH+eps {
+				e.problems.add("table rows that are joined by rowspan are higher than a page: %d rows from %q on",
+					row.last-r+1, shorten(collapse(boxText(row.box))))
+			}
+		}
+		if next := row.last + 1; next < len(t.rows) && t.rows[row.last].box.style.KeepNext {
+			need += gap + height(next, t.rows[next].last)
+		}
+		if r == 0 && heads > 0 && len(t.rows) > heads {
+			// Keep the header with the first row.
+			if with := headH + height(heads, t.rows[heads].last); with <= e.pageH {
+				need = math.Max(need, with)
+			}
 		}
 		if row.box.style.BreakBefore {
 			y = e.nextPage(y)
@@ -325,9 +431,9 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		y = draw(r, y) + gap
 		if missingLine && b.style.Collapse {
 			// The line above this row was drawn on the previous page.
-			for i, c := range row.cells {
+			for _, c := range row.cells {
 				if line := c.style.Border[top]; line.line {
-					first := row.cols[i]
+					first := c.col
 					e.ops = append(e.ops, Op{Kind: OpRect, X: xs[first], Y: at,
 						W: xs[first+c.colspan] - xs[first], H: line.Width, Color: line.Color})
 				}
@@ -335,6 +441,16 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		}
 	}
 	return y
+}
+
+// boxText returns the text in a box.
+func boxText(b *box) string {
+	var s strings.Builder
+	s.WriteString(b.text)
+	for _, c := range b.children {
+		s.WriteString(boxText(c) + " ")
+	}
+	return s.String()
 }
 
 // row lays out the cells of a row, all with the same height.

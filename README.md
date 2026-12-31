@@ -90,8 +90,8 @@ Penready does not check whether field values make sense, for example whether the
 
 What it supports:
 
-- **HTML:** headings, paragraphs, lists, tables with `colspan`, images (PNG, JPEG, GIF), links, form controls, and the
-  usual inline elements. No scripts.
+- **HTML:** headings, paragraphs, lists, tables with `colspan` and `rowspan`, images (PNG, JPEG, GIF), links, form
+  controls, and the usual inline elements. No scripts.
 - **Links:** to an `id` in the document (`#id`), or full addresses with `http`, `https`, `mailto` or `tel`
 - **Photos:** JPEG files are turned upright as their Exif data says
 - **Text:** `color`, `font-*`, `line-height`, `text-align`, `text-decoration`, `text-transform`, `white-space`,
@@ -102,14 +102,15 @@ What it supports:
 - **Tables:** `border-collapse`, `border-spacing`, repeated `<thead>`
 - **Pages:** `@page { size; margin }`, `break-before`, `break-after`, `break-inside`
 
-Not supported: grid, floats, positioning, `rowspan`, wrapping flex rows, rounded corners, `calc()`, variables, SVG, and
+Not supported: grid, floats, positioning, wrapping flex rows, rounded corners, `calc()`, variables, SVG, and
 scripts that need shaping such as Arabic or Hindi. Images and style sheets must be local files or data URIs; nothing is
 loaded from the network.
 
 An element with `data-page-header` or `data-page-footer` is repeated on every page. Inside of it, use
 `<span data-page-number></span>` and `<span data-page-count></span>`.
 
-Tables can continue on the next page, but only between rows. To keep a table or any other block together, use
+Tables can continue on the next page, but only between rows. Rows that are joined by a cell with `rowspan` stay together;
+if they do not fit on one page, that is an error. To keep a table or any other block together, use
 `break-inside`:
 
 ```css

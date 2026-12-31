@@ -446,6 +446,8 @@ func FuzzConvert(f *testing.F) {
 	f.Add(`<div style="display:inline-block;max-width:0">long words</div><select name=s><option>1</select><pre>a	b</pre>`)
 	f.Add(`<table style="border-collapse:collapse"><thead><tr><th>h</thead><tr style="height:900pt"><td>x</table>`)
 	f.Add("<A\x00>")
+	f.Add(`<table><thead><tr><th rowspan=2>a<th colspan=2>b<tr><th>c<th>d<tbody><tr><td>e<td rowspan=2 colspan=2>f<tr><td>g</table>`)
+	f.Add(`<table style="border-collapse:collapse"><tr style="height:400pt"><td rowspan=2>a<td>b<tr style="height:300pt"><td>c</table>`)
 	f.Add(`<input name=a value=abc maxlength=2 data-anchor=/a/><div data-signature=s data-anchor=/s/></div>`)
 	f.Fuzz(func(t *testing.T, src string) {
 		if strings.Contains(src, "src") || strings.Contains(src, "link") {

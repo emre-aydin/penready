@@ -53,7 +53,10 @@ type box struct {
 	image   *Image
 	field   *Field
 	marker  string // list marker; "disc" is drawn as a circle
-	colspan int
+
+	// Table cells
+	colspan, rowspan int
+	col              int // first column
 }
 
 func (b *box) inline() bool {
@@ -457,7 +460,7 @@ func (b *builder) build(n *html.Node, parent *Style, href string) *box {
 	if style.Display == "none" {
 		return nil
 	}
-	bx := &box{tag: n.Data, style: style, id: attr(n, "id"), href: href, colspan: 1}
+	bx := &box{tag: n.Data, style: style, id: attr(n, "id"), href: href, colspan: 1, rowspan: 1}
 
 	if anchor, ok := lookup(n, "data-signature"); ok {
 		b.signature(n, bx, anchor)
@@ -494,8 +497,13 @@ func (b *builder) build(n *html.Node, parent *Style, href string) *box {
 			}
 		}
 	case "td", "th":
-		if v := attr(n, "rowspan"); v != "" && v != "1" {
-			b.problems.add("rowspan is not supported")
+		if v := attr(n, "rowspan"); v != "" {
+			r, err := strconv.Atoi(v)
+			if err != nil || r < 1 {
+				b.problems.add("rowspan=%q is not valid", v)
+			} else {
+				bx.rowspan = r
+			}
 		}
 		if v := attr(n, "colspan"); v != "" {
 			c, err := strconv.Atoi(v)
@@ -698,6 +706,49 @@ func (b *builder) checkStructure(bx *box) {
 		}
 	}
 	bx.children = out
+	if bx.kind != kindRow {
+		b.placeCells(bx.children)
+	}
+}
+
+// placeCells finds the columns of the cells in a part of a table. A cell takes
+// the first column that is not covered by a cell of a row above.
+func (b *builder) placeCells(rows []*box) {
+	var covered []int // for each column, the number of rows from here on
+	for r, row := range rows {
+		if row.kind != kindRow {
+			covered = nil // a group, which was already looked at
+			continue
+		}
+		left := 1 // rows in this part of the table, from this one on
+		for r+left < len(rows) && rows[r+left].kind == kindRow {
+			left++
+		}
+		col := 0
+		for _, c := range row.children {
+			for col < len(covered) && covered[col] > 0 {
+				col++
+			}
+			c.col = col
+			if c.rowspan > left {
+				b.problems.add("rowspan=\"%d\" on <%s> reaches below the last row of its part of the table", c.rowspan, c.tag)
+				c.rowspan = left
+			}
+			for range c.colspan {
+				if col == len(covered) {
+					covered = append(covered, 0)
+				}
+				if covered[col] > 0 {
+					b.problems.add("a <%s> with colspan=\"%d\" overlaps a cell with rowspan from a row above", c.tag, c.colspan)
+				}
+				covered[col] = max(covered[col], c.rowspan)
+				col++
+			}
+		}
+		for i := range covered {
+			covered[i] = max(0, covered[i]-1)
+		}
+	}
 }
 
 func (b *builder) img(n *html.Node, bx *box) {

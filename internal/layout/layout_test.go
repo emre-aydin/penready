@@ -244,6 +244,72 @@ func TestTableColumns(t *testing.T) {
 	}
 }
 
+func TestRowspan(t *testing.T) {
+	const css = `<style>@page { size: 320pt 320pt; margin: 10pt } body { margin: 0; font-size: 10pt; line-height: 10pt }
+		table { border-spacing: 2pt } td, th { padding: 0; vertical-align: top }</style>`
+	at := func(doc *Document, text string) (x, y float64) {
+		t.Helper()
+		page, op := find(t, doc, text)
+		return op.X, op.Y + 320*float64(page)
+	}
+
+	// b is next to a. c is covered by a on the left, and d fits below a.
+	doc := render(t, css+`<table><tr><td rowspan="2">a<td>b<tr><td>c<tr><td>d<td>e</table>`)
+	ax, ay := at(doc, "a")
+	bx, by := at(doc, "b")
+	cx, cy := at(doc, "c")
+	dx, dy := at(doc, "d")
+	if !near(ay, by) || !near(bx, cx) || !near(ax, dx) || !near(cy, by+12) || !near(dy, cy+12) {
+		t.Errorf("a %v %v, b %v %v, c %v %v, d %v %v", ax, ay, bx, by, cx, cy, dx, dy)
+	}
+
+	// A high cell makes its rows higher, and its content can be in the middle.
+	doc = render(t, css+`<table><tr><td rowspan="2" style="height:62pt;vertical-align:middle">a<td>b<tr><td>c<tr><td>d</table>`)
+	_, ay = at(doc, "a")
+	_, by = at(doc, "b")
+	_, cy = at(doc, "c")
+	_, dy = at(doc, "d")
+	if !near(cy, by+32) || !near(dy, by+64) || !near(ay, by+26) {
+		t.Errorf("rows at %v, %v and %v, the cell at %v", by, cy, dy, ay)
+	}
+
+	// Joined rows move to the next page together, below the repeated header.
+	doc = render(t, css+`<table><thead><tr><th rowspan="2">h<th>i<tr><th>j</thead><tr style="height:200pt"><td>x
+		<tr style="height:30pt"><td rowspan="2">a<td>b<tr style="height:60pt"><td>c</table>`)
+	if len(doc.Pages) != 2 {
+		t.Fatalf("%d pages", len(doc.Pages))
+	}
+	for _, text := range []string{"h", "i", "j", "a", "b", "c"} {
+		if n := count(doc, 1, func(op Op) bool { return op.Text == text }); n != 1 {
+			t.Errorf("%q is on the second page %d times", text, n)
+		}
+	}
+	if n := count(doc, 0, func(op Op) bool { return op.Text == "a" || op.Text == "b" }); n != 0 {
+		t.Error("the joined rows start on the first page")
+	}
+}
+
+func TestRowspanBackgroundAndBorders(t *testing.T) {
+	doc := render(t, `<table style="border-collapse:collapse"><tr style="background:#ff0000"><td rowspan="2" style="border:1pt solid black">a
+		<td style="border:1pt solid black">b<tr style="background:#0000ff"><td style="border:1pt solid black">c</table>`)
+	_, a := find(t, doc, "a")
+	_, c := find(t, doc, "c")
+	covers := func(op Op, x, y float64) bool {
+		return op.Kind == OpRect && op.X <= x && x <= op.X+op.W && op.Y <= y && y <= op.Y+op.H
+	}
+	// The cell has the color of its first row, also next to the second one.
+	if n := count(doc, 0, func(op Op) bool { return op.Color.B == 255 && covers(op, a.X, c.Y) }); n != 0 {
+		t.Error("the second row is drawn over the cell with rowspan")
+	}
+	if n := count(doc, 0, func(op Op) bool { return op.Color.R == 255 && covers(op, a.X, c.Y) }); n == 0 {
+		t.Error("the first row does not reach down to the end of its cell")
+	}
+	// Left, middle and right, of which the last two are in two parts at most.
+	if n := count(doc, 0, func(op Op) bool { return op.Kind == OpRect && near(op.W, 1) && op.H > 5 }); n != 4 {
+		t.Errorf("%d vertical lines, want 4", n)
+	}
+}
+
 func TestCollapsedBordersAreDrawnOnce(t *testing.T) {
 	doc := render(t, `<style>table{border-collapse:collapse} td{border:1pt solid black}</style>
 		<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>`)
@@ -356,39 +422,44 @@ func TestValuesFitTheirFields(t *testing.T) {
 
 func TestProblemsAreReported(t *testing.T) {
 	for src, want := range map[string]string{
-		`<p style="float:left">x`:                            `property "float" is not supported`,
-		`<style>.unused { position: absolute }</style>x`:     `property "position"`,
-		`<p style="display:grid">x`:                          "display: grid",
-		`<script>1</script>x`:                                "JavaScript",
-		`<video></video>`:                                    "<video>",
-		`<input>`:                                            "needs a name",
-		`<input name="a"><input name="a">`:                   "more than once",
-		`<input name="a.b">`:                                 "dot",
-		`<input type="file" name="a">`:                       `type="file"`,
-		`<input type="password" name="a" value="s">`:         "password",
-		`<input type=radio name=a><input type=radio name=a>`: "more than once",
-		`<img src="https://example.com/a.png">`:              "remote",
-		`<img src="missing.png">`:                            "missing.png",
-		`<table><tr><td rowspan="2">x</table>`:               "rowspan",
-		`<span style="padding:1px">x</span>`:                 "inline-block",
-		`<p style="font-family:Nope">x`:                      `font "Nope" is not available`,
-		`<p>漢</p>`:                                           "has no character",
-		`<p>שלום</p>`:                                        "script",
-		`<a href="terms.html">x</a>`:                         "no base address",
-		`<a href="">x</a>`:                                   "no base address",
-		`<a href="//example.com">x</a>`:                      "no base address",
-		`<a href="https:///x">x</a>`:                         "no host",
-		`<a href="https://a b/">x</a>`:                       "invalid character",
-		`<a href="javascript:alert(1)">x</a>`:                "javascript: is not supported",
-		`<a href="htps://example.com">x</a>`:                 "htps: is not supported",
-		`<p id="a">x<p id="a">y`:                             `id "a" is used more than once`,
-		`<textarea name="a" maxlength="2">abc</textarea>`:    "has 3 characters, more than maxlength=2",
-		`<select name="a"><option>x<option>漢</select>`:       `field "a": character`,
-		`<div data-signature="s" data-anchor=" "></div>`:     `data-anchor on <div data-signature="s"> is empty`,
-		`<input name="a" data-anchor="漢">`:                   `data-anchor on <input name="a">: font`,
-		`<input name="a" size="x">`:                          `size="x"`,
-		`<textarea name="a" rows="0"></textarea>`:            `rows="0"`,
-		`<ol start="x"><li>y</ol>`:                           `start="x"`,
+		`<p style="float:left">x`:                                        `property "float" is not supported`,
+		`<style>.unused { position: absolute }</style>x`:                 `property "position"`,
+		`<p style="display:grid">x`:                                      "display: grid",
+		`<script>1</script>x`:                                            "JavaScript",
+		`<video></video>`:                                                "<video>",
+		`<input>`:                                                        "needs a name",
+		`<input name="a"><input name="a">`:                               "more than once",
+		`<input name="a.b">`:                                             "dot",
+		`<input type="file" name="a">`:                                   `type="file"`,
+		`<input type="password" name="a" value="s">`:                     "password",
+		`<input type=radio name=a><input type=radio name=a>`:             "more than once",
+		`<img src="https://example.com/a.png">`:                          "remote",
+		`<img src="missing.png">`:                                        "missing.png",
+		`<table><tr><td rowspan="0">x</table>`:                           `rowspan="0" is not valid`,
+		`<table><thead><tr><td rowspan="2">x<tbody><tr><td>y</table>`:    "below the last row",
+		`<table><tr><td>a<td rowspan="2">b<tr><td colspan="2">c</table>`: "overlaps a cell with rowspan",
+		`<table><tr><td rowspan="2">x<td>a<tr style="break-before:page"><td>b</table>`:                 "page break between rows",
+		`<table><tr style="height:500pt"><td rowspan="2">x<td>a<tr style="height:500pt"><td>b</table>`: `higher than a page: 2 rows from "x a"`,
+		`<table><tr><td rowspan="2">x</table>`:                                                         "rowspan",
+		`<span style="padding:1px">x</span>`:                                                           "inline-block",
+		`<p style="font-family:Nope">x`:                                                                `font "Nope" is not available`,
+		`<p>漢</p>`:                                                                                     "has no character",
+		`<p>שלום</p>`:                                                                                  "script",
+		`<a href="terms.html">x</a>`:                                                                   "no base address",
+		`<a href="">x</a>`:                                                                             "no base address",
+		`<a href="//example.com">x</a>`:                                                                "no base address",
+		`<a href="https:///x">x</a>`:                                                                   "no host",
+		`<a href="https://a b/">x</a>`:                                                                 "invalid character",
+		`<a href="javascript:alert(1)">x</a>`:                                                          "javascript: is not supported",
+		`<a href="htps://example.com">x</a>`:                                                           "htps: is not supported",
+		`<p id="a">x<p id="a">y`:                                                                       `id "a" is used more than once`,
+		`<textarea name="a" maxlength="2">abc</textarea>`:                                              "has 3 characters, more than maxlength=2",
+		`<select name="a"><option>x<option>漢</select>`:                                                 `field "a": character`,
+		`<div data-signature="s" data-anchor=" "></div>`:                                               `data-anchor on <div data-signature="s"> is empty`,
+		`<input name="a" data-anchor="漢">`:                                                             `data-anchor on <input name="a">: font`,
+		`<input name="a" size="x">`:                                                                    `size="x"`,
+		`<textarea name="a" rows="0"></textarea>`:                                                      `rows="0"`,
+		`<ol start="x"><li>y</ol>`:                                                                     `start="x"`,
 		`<input type=radio name=r value=a checked><input type=radio name=r value=b checked>`:                                              `"r" has more than one checked button`,
 		`<table style="width:100pt"><tr><td><input name="a" style="width:90pt"><td>x</table>`:                                             `"a" is wider than its table cell`,
 		`<table><tr><td style="max-width:50pt"><input name="a" style="width:300pt"><td><input name="b" style="width:300pt"></table>`:      `field "a" overlaps the field "b"`,
