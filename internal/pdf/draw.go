@@ -240,7 +240,9 @@ func (d *drawer) draw(page int, op layout.Op) error {
 			d.images[op.Image] = p
 		}
 		d.transparent = d.transparent || p.transparent
-		d.printf("q %s cm %s Do Q", numbers(op.W, 0, 0, op.H, op.X, y-op.H), name(p.name))
+		m := orientations[op.Image.Orientation]
+		d.printf("q %s cm %s Do Q", numbers(m[0]*op.W, m[1]*op.H, m[2]*op.W, m[3]*op.H,
+			op.X+m[4]*op.W, y-op.H+m[5]*op.H), name(p.name))
 	case layout.OpLink:
 		d.links = append(d.links, link{op, page})
 	case layout.OpTarget:

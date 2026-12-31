@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/idna"
 
 	"github.com/emre-aydin/penready/internal/css"
 )
@@ -70,7 +71,10 @@ type Image struct {
 	JPEG          []byte
 	Colors        color.Model // of the JPEG file: gray, YCbCr or CMYK
 	Pixels        *image.NRGBA
-	Width, Height int
+	Width, Height int // as shown
+	// Orientation is the Exif orientation, from 1 (upright) to 8. From 5 on,
+	// the file has the width and height swapped.
+	Orientation int
 }
 
 // FieldType is the type of an interactive form field.
@@ -201,8 +205,10 @@ type builder struct {
 	rules    []rule
 	problems *problems
 	labels   map[string]string // text of <label for=...>
+	ids      map[string]bool
 	names    map[string]FieldType
-	radios   map[string]bool
+	radios   map[string]bool // group and value of each button
+	checked  map[string]bool // groups with a checked button
 	page     []css.Declaration
 	rootSize float64
 	header   *box
@@ -271,6 +277,12 @@ func (b *builder) addSheet(src string, origin int) {
 func (b *builder) scan(n *html.Node) {
 	if n.Type == html.ElementNode {
 		b.checkAttrs(n)
+		if id := attr(n, "id"); id != "" {
+			if b.ids[id] {
+				b.problems.add("id %q is used more than once", id)
+			}
+			b.ids[id] = true
+		}
 		switch n.Data {
 		case "html":
 			b.lang = attr(n, "lang")
@@ -471,8 +483,11 @@ func (b *builder) build(n *html.Node, parent *Style, href string) *box {
 		}
 		return bx
 	case "a":
-		if v := attr(n, "href"); v != "" {
-			bx.href = v
+		if v, ok := lookup(n, "href"); ok {
+			var err error
+			if bx.href, err = linkTarget(v); err != nil {
+				b.problems.add("link to %q: %v", v, err)
+			}
 		}
 	case "td", "th":
 		if v := attr(n, "rowspan"); v != "" && v != "1" {
@@ -517,9 +532,11 @@ func (b *builder) build(n *html.Node, parent *Style, href string) *box {
 
 	number := 1
 	if v := attr(n, "start"); v != "" && n.Data == "ol" {
-		if i, err := strconv.Atoi(v); err == nil {
-			number = i
+		i, err := strconv.Atoi(v)
+		if err != nil {
+			b.problems.add("start=%q on <ol> is not valid", v)
 		}
+		number = i
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode {
@@ -549,6 +566,46 @@ func (b *builder) build(n *html.Node, parent *Style, href string) *box {
 	}
 	b.checkStructure(bx)
 	return bx
+}
+
+// linkTarget checks the address of a link. It returns it in the form that PDF
+// needs, which allows only ASCII characters.
+func linkTarget(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if strings.HasPrefix(ref, "#") {
+		return ref, nil
+	}
+	u, err := url.Parse(ref)
+	if err != nil {
+		return "", errors.Unwrap(err)
+	}
+	switch u.Scheme {
+	case "":
+		return "", errors.New("a PDF has no base address, use a full one such as https://example.com/page")
+	case "http", "https":
+		if u.Hostname() == "" {
+			return "", errors.New("the address has no host")
+		}
+		if host := u.Hostname(); strings.IndexFunc(host, func(r rune) bool { return r > '~' }) >= 0 {
+			ascii, err := idna.Lookup.ToASCII(host)
+			if err != nil {
+				return "", err
+			}
+			ref = strings.Replace(ref, host, ascii, 1)
+		}
+	case "mailto", "tel":
+	default:
+		return "", fmt.Errorf("%s: is not supported, only http, https, mailto, tel and #id", u.Scheme)
+	}
+	var b strings.Builder
+	for i := range len(ref) {
+		if c := ref[i]; c <= ' ' || c > '~' {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), nil
 }
 
 func alpha(n int) string {
@@ -682,7 +739,13 @@ func (b *builder) decode(src string) (*Image, error) {
 	if cfg.Width < 1 || cfg.Height < 1 {
 		return nil, errors.New("the image is empty")
 	}
-	img := &Image{Width: cfg.Width, Height: cfg.Height}
+	img := &Image{Width: cfg.Width, Height: cfg.Height, Orientation: 1}
+	if format == "jpeg" {
+		img.Orientation = orientation(data)
+	}
+	if img.Orientation >= 5 {
+		img.Width, img.Height = cfg.Height, cfg.Width
+	}
 	// PDF viewers can show JPEG files, but not all of them know those with RGB.
 	if format == "jpeg" && cfg.ColorModel != color.RGBAModel {
 		img.JPEG, img.Colors = data, cfg.ColorModel
@@ -823,6 +886,12 @@ func (b *builder) control(n *html.Node, bx *box) bool {
 			b.problems.add("radio group %q has the value %q more than once", f.Name, f.Value)
 		}
 		b.radios[key] = true
+		if f.Checked {
+			if b.checked[f.Name] {
+				b.problems.add("radio group %q has more than one checked button", f.Name)
+			}
+			b.checked[f.Name] = true
+		}
 	}
 	if (f.Type == FieldRadio || f.Type == FieldCheckbox) && f.Value == "Off" {
 		b.problems.add("the value \"Off\" of field %q is reserved in PDF", f.Name)

@@ -356,24 +356,37 @@ func TestValuesFitTheirFields(t *testing.T) {
 
 func TestProblemsAreReported(t *testing.T) {
 	for src, want := range map[string]string{
-		`<p style="float:left">x`:                               `property "float" is not supported`,
-		`<style>.unused { position: absolute }</style>x`:        `property "position"`,
-		`<p style="display:grid">x`:                             "display: grid",
-		`<script>1</script>x`:                                   "JavaScript",
-		`<video></video>`:                                       "<video>",
-		`<input>`:                                               "needs a name",
-		`<input name="a"><input name="a">`:                      "more than once",
-		`<input name="a.b">`:                                    "dot",
-		`<input type="file" name="a">`:                          `type="file"`,
-		`<input type="password" name="a" value="s">`:            "password",
-		`<input type=radio name=a><input type=radio name=a>`:    "more than once",
-		`<img src="https://example.com/a.png">`:                 "remote",
-		`<img src="missing.png">`:                               "missing.png",
-		`<table><tr><td rowspan="2">x</table>`:                  "rowspan",
-		`<span style="padding:1px">x</span>`:                    "inline-block",
-		`<p style="font-family:Nope">x`:                         `font "Nope" is not available`,
-		`<p>漢</p>`:                                              "has no character",
-		`<p>שלום</p>`:                                           "script",
+		`<p style="float:left">x`:                            `property "float" is not supported`,
+		`<style>.unused { position: absolute }</style>x`:     `property "position"`,
+		`<p style="display:grid">x`:                          "display: grid",
+		`<script>1</script>x`:                                "JavaScript",
+		`<video></video>`:                                    "<video>",
+		`<input>`:                                            "needs a name",
+		`<input name="a"><input name="a">`:                   "more than once",
+		`<input name="a.b">`:                                 "dot",
+		`<input type="file" name="a">`:                       `type="file"`,
+		`<input type="password" name="a" value="s">`:         "password",
+		`<input type=radio name=a><input type=radio name=a>`: "more than once",
+		`<img src="https://example.com/a.png">`:              "remote",
+		`<img src="missing.png">`:                            "missing.png",
+		`<table><tr><td rowspan="2">x</table>`:               "rowspan",
+		`<span style="padding:1px">x</span>`:                 "inline-block",
+		`<p style="font-family:Nope">x`:                      `font "Nope" is not available`,
+		`<p>漢</p>`:                                           "has no character",
+		`<p>שלום</p>`:                                        "script",
+		`<a href="terms.html">x</a>`:                         "no base address",
+		`<a href="">x</a>`:                                   "no base address",
+		`<a href="//example.com">x</a>`:                      "no base address",
+		`<a href="https:///x">x</a>`:                         "no host",
+		`<a href="https://a b/">x</a>`:                       "invalid character",
+		`<a href="javascript:alert(1)">x</a>`:                "javascript: is not supported",
+		`<a href="htps://example.com">x</a>`:                 "htps: is not supported",
+		`<p id="a">x<p id="a">y`:                             `id "a" is used more than once`,
+		`<ol start="x"><li>y</ol>`:                           `start="x"`,
+		`<input type=radio name=r value=a checked><input type=radio name=r value=b checked>`:                                              `"r" has more than one checked button`,
+		`<table style="width:100pt"><tr><td><input name="a" style="width:90pt"><td>x</table>`:                                             `"a" is wider than its table cell`,
+		`<table><tr><td style="max-width:50pt"><input name="a" style="width:300pt"><td><input name="b" style="width:300pt"></table>`:      `field "a" overlaps the field "b"`,
+		`<div style="display:flex;width:100pt"><div style="width:50pt;flex-shrink:0"><input name="a" style="width:80pt"></div>text</div>`: `field "a" overlaps the text "text"`,
 		`<a href="#nope">x</a>`:                                 "no target",
 		`<span data-page-number></span>`:                        "page numbers",
 		`<div data-page-footer><input name="a"></div>x`:         "repeated",
@@ -406,6 +419,21 @@ func TestProblemsAreReported(t *testing.T) {
 	var e *Error
 	if !errors.As(err, &e) || len(e.Problems) != 3 {
 		t.Errorf("want all 3 problems, got %v", err)
+	}
+}
+
+func TestNothingOverlaps(t *testing.T) {
+	for _, src := range []string{
+		`<p style="line-height:0.8">Name<br><input name="a"><br>below</p>`,
+		`<label>x<input type="checkbox" name="a">y</label><input type="radio" name="r" value="1" checked>z<input type="radio" name="r" value="2">`,
+		`<table style="border-collapse:collapse;width:200pt"><tr><td><input name="a" style="width:100%"><td><input name="b" style="width:100%"></table>`,
+		`<table><tr><td><table><tr><td><input name="a"><td><input name="b"></table><td><select name="c"><option>x</select></table>`,
+		`<div style="display:flex"><input name="a" style="flex:1"><input name="b" style="flex:1"><textarea name="c" style="flex:1"></textarea></div>`,
+		`<ul><li><input name="a"></ul>`,
+	} {
+		if _, err := try(t, src); err != nil {
+			t.Errorf("%s\n  %v", src, err)
+		}
 	}
 }
 

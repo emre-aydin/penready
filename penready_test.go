@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -152,7 +153,7 @@ func TestSpecialCharacters(t *testing.T) {
 	}
 	annots, _ := doc.array(doc.pages[0]["Annots"])
 	link, _ := doc.dict(annots[0])
-	if a, _ := doc.dict(link["A"]); str(t, a["URI"]) != "https://example.com/"+special {
+	if a, _ := doc.dict(link["A"]); str(t, a["URI"]) != `https://example.com/a%20(b)%20\%20<</c>>%20#20%20[%C3%A9]` {
 		t.Errorf("link: %v", link)
 	}
 }
@@ -294,6 +295,72 @@ func TestImageFormats(t *testing.T) {
 		if c := pages[0].RGBAAt(50, 50); len(images) != 1 ||
 			max(distance(c.R, want.color.R), distance(c.G, want.color.G), distance(c.B, want.color.B)) > 3 {
 			t.Errorf("%s: %d images with the color %v, want %v", name, len(images), c, want.color)
+		}
+	}
+}
+
+func TestImageOrientation(t *testing.T) {
+	// The upright picture has a different color in each corner.
+	corners := [2][2]color.RGBA{{{200, 0, 0, 255}, {0, 160, 0, 255}}, {{0, 0, 200, 255}, {200, 200, 0, 255}}}
+	const w, h = 64, 32
+	for o := 1; o <= 8; o++ {
+		// Store it in the way that the orientation reverts.
+		size := image.Rect(0, 0, w, h)
+		if o >= 5 {
+			size = image.Rect(0, 0, h, w)
+		}
+		pic := image.NewRGBA(size)
+		for y := range h {
+			for x := range w {
+				right, down := w-1-x, h-1-y
+				at := [9]image.Point{1: {x, y}, 2: {right, y}, 3: {right, down}, 4: {x, down},
+					5: {y, x}, 6: {y, right}, 7: {down, right}, 8: {down, x}}[o]
+				pic.SetRGBA(at.X, at.Y, corners[y/(h/2)][x/(w/2)])
+			}
+		}
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, pic, &jpeg.Options{Quality: 100}); err != nil {
+			t.Fatal(err)
+		}
+		for _, exif := range []string{
+			"MM\x00*\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00" + string(rune(o)) + "\x00\x00\x00\x00\x00\x00",
+			"II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00" + string(rune(o)) + "\x00\x00\x00\x00\x00\x00\x00",
+		} {
+			segment := "Exif\x00\x00" + exif
+			file := slices.Concat(buf.Bytes()[:2], []byte{0xFF, 0xE1, 0, byte(len(segment) + 2)}, []byte(segment), buf.Bytes()[2:])
+			doc := open(t, convert(t, `<style>@page { size: 100pt 100pt; margin: 0 }</style>
+				<img src="a.jpg" style="display:block;width:100pt">`, fstest.MapFS{"a.jpg": {Data: file}}))
+			pages, err := renderPages(doc, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for row := range 2 {
+				for col := range 2 {
+					want, c := corners[row][col], pages[0].RGBAAt(25+50*col, 12+25*row)
+					if max(distance(c.R, want.R), distance(c.G, want.G), distance(c.B, want.B)) > 8 {
+						t.Errorf("orientation %d: row %d, column %d is %v, want %v", o, row, col, c, want)
+					}
+				}
+			}
+			if c := pages[0].RGBAAt(50, 60); c != (color.RGBA{255, 255, 255, 255}) {
+				t.Errorf("orientation %d: the image is too high", o)
+			}
+		}
+	}
+}
+
+func TestLinkAddresses(t *testing.T) {
+	for href, want := range map[string]string{
+		" https://example.com/ü?a=1&amp;b=%20#c ": "https://example.com/%C3%BC?a=1&b=%20#c",
+		"https://bücher.example:8080/":            "https://xn--bcher-kva.example:8080/",
+		"mailto:a@example.com?subject=Hello you":  "mailto:a@example.com?subject=Hello%20you",
+		"tel:+90 212 000":                         "tel:+90%20212%20000",
+	} {
+		doc := open(t, convert(t, `<a href="`+href+`">x</a>`, nil))
+		annots, _ := doc.array(doc.pages[0]["Annots"])
+		link, _ := doc.dict(annots[0])
+		if a, _ := doc.dict(link["A"]); str(t, a["URI"]) != want {
+			t.Errorf("%q leads to %v, want %q", href, a["URI"], want)
 		}
 	}
 }

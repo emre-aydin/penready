@@ -367,5 +367,29 @@ func (e *engine) row(cells []*box, xs, ws []float64, y, h float64) float64 {
 		}
 		placed[i] = &cell
 	}
-	return e.parallel(placed, xs, ws, y, h, func(*box) string { return "stretch" })
+	from := len(e.ops)
+	end := e.parallel(placed, xs, ws, y, h, func(*box) string { return "stretch" })
+	e.checkCells(e.ops[from:], xs, ws)
+	return end
+}
+
+// checkCells reports fields and images that are wider than their table cell.
+func (e *engine) checkCells(ops []Op, xs, ws []float64) {
+	const tolerance = 0.5
+	for _, op := range ops {
+		if op.Kind != OpField && op.Kind != OpImage {
+			continue
+		}
+		inside := false
+		for i := range xs {
+			inside = inside || op.X >= xs[i]-tolerance && op.X+op.W <= xs[i]+ws[i]+tolerance
+		}
+		switch {
+		case inside:
+		case op.Kind == OpField:
+			e.problems.add("the field %q is wider than its table cell", op.Field.Name)
+		default:
+			e.problems.add("an image is wider than its table cell")
+		}
+	}
 }

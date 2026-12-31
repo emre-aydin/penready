@@ -124,7 +124,8 @@ func Layout(src Source, set *fonts.Set) (*Document, error) {
 		p.add("%s", msg)
 	}
 	b := &builder{
-		files: src.Files, problems: p, labels: map[string]string{}, names: map[string]FieldType{}, radios: map[string]bool{},
+		files: src.Files, problems: p, labels: map[string]string{}, names: map[string]FieldType{},
+		ids: map[string]bool{}, radios: map[string]bool{}, checked: map[string]bool{},
 		images: map[string]*Image{}, rootSize: 12,
 	}
 	b.addSheet(userAgentCSS, 0)
@@ -195,6 +196,7 @@ func Layout(src Source, set *fonts.Set) (*Document, error) {
 	checkLinks(doc, p)
 	checkBounds(doc, p)
 	checkValues(doc, p)
+	checkOverlaps(doc, p)
 	if len(p.list) > 0 {
 		return nil, &Error{p.list}
 	}
@@ -266,6 +268,51 @@ func checkBounds(doc *Document, p *problems) {
 		// Boxes have no name, so mention them only if nothing else is wrong.
 		if boxes != "" && !other {
 			p.add("%s", boxes)
+		}
+	}
+}
+
+// checkOverlaps reports fields and images that cover something else, because
+// they are wider than the place they are in.
+func checkOverlaps(doc *Document, p *problems) {
+	const tolerance = 0.5
+	type item struct {
+		what           string
+		solid          bool // a field or image
+		x0, y0, x1, y1 float64
+	}
+	for i, ops := range doc.Pages {
+		var items []item
+		for _, op := range ops {
+			it := item{solid: true, x0: op.X, y0: op.Y, x1: op.X + op.W, y1: op.Y + op.H}
+			switch op.Kind {
+			case OpField:
+				it.what = fmt.Sprintf("the field %q", op.Field.Name)
+			case OpImage:
+				it.what = "an image"
+			case OpText:
+				if strings.TrimSpace(op.Text) == "" {
+					continue
+				}
+				// Only the height of capital letters, because lines may be
+				// close to each other.
+				it.solid, it.y0, it.y1 = false, op.Y-0.7*op.Size, op.Y
+				it.what = fmt.Sprintf("the text %q", shorten(collapse(op.Text)))
+			default:
+				continue
+			}
+			items = append(items, it)
+		}
+		for j, a := range items {
+			for k, b := range items {
+				if !a.solid || k == j || b.solid && k < j {
+					continue // the pair is looked at the other way around
+				}
+				if math.Min(a.x1, b.x1)-math.Max(a.x0, b.x0) > tolerance &&
+					math.Min(a.y1, b.y1)-math.Max(a.y0, b.y0) > tolerance {
+					p.add("page %d: %s overlaps %s", i+1, a.what, b.what)
+				}
+			}
 		}
 	}
 }

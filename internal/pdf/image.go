@@ -15,9 +15,13 @@ import (
 
 // addImage adds an image and reports whether it has transparent parts.
 func (f *file) addImage(img *layout.Image) (r ref, transparent bool, err error) {
+	width, height := img.Width, img.Height
+	if img.Orientation >= 5 {
+		width, height = height, width
+	}
 	d := dict{
 		"Type": "/XObject", "Subtype": "/Image", "BitsPerComponent": "8",
-		"Width": strconv.Itoa(img.Width), "Height": strconv.Itoa(img.Height),
+		"Width": strconv.Itoa(width), "Height": strconv.Itoa(height),
 	}
 	if img.JPEG != nil {
 		d["Filter"] = "/DCTDecode"
@@ -58,6 +62,19 @@ func (f *file) addImage(img *layout.Image) (r ref, transparent bool, err error) 
 	d["ColorSpace"] = "/DeviceRGB"
 	r, err = f.samples(d, pixels, 3)
 	return r, transparent, err
+}
+
+// orientations has the matrix for each Exif orientation. It maps the unit
+// square, which an image fills, to itself.
+var orientations = [9][6]float64{
+	1: {1, 0, 0, 1, 0, 0},
+	2: {-1, 0, 0, 1, 1, 0},
+	3: {-1, 0, 0, -1, 1, 1},
+	4: {1, 0, 0, -1, 0, 1},
+	5: {0, -1, -1, 0, 1, 1},
+	6: {0, -1, 1, 0, 0, 1},
+	7: {0, 1, 1, 0, 0, 0},
+	8: {0, 1, -1, 0, 1, 0},
 }
 
 // samples adds an image without transparency. PDF has the compression of PNG,

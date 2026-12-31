@@ -80,8 +80,10 @@ sentence is worse than an error. It reports all problems it finds together, amon
 - broken markup that a browser would silently repair: unclosed or wrongly nested tags, unclosed comments, content in the
   wrong part of a table (end tags that HTML allows to leave out, such as `</li>`, are fine)
 - content that runs off the edge of the page
+- fields and images that overlap something or are wider than their table cell
 - field values that are cut off, because the field is too small
-- fields without a unique name, missing images, links without a target, and characters that the font does not have
+- fields without a unique `name`, an `id` that is used twice, and radio groups with more than one checked button
+- missing images, links without a target, and characters that the font does not have
 
 Your own `data-*` attributes and those that only matter in a browser, such as `aria-*` or `autocomplete`, are ignored.
 Penready does not check whether field values make sense, for example whether the value of an `email` field is an address.
@@ -90,6 +92,8 @@ What it supports:
 
 - **HTML:** headings, paragraphs, lists, tables with `colspan`, images (PNG, JPEG, GIF), links, form controls, and the
   usual inline elements. No scripts.
+- **Links:** to an `id` in the document (`#id`), or full addresses with `http`, `https`, `mailto` or `tel`
+- **Photos:** JPEG files are turned upright as their Exif data says
 - **Text:** `color`, `font-*`, `line-height`, `text-align`, `text-decoration`, `text-transform`, `white-space`,
   `vertical-align`, `list-style-type`
 - **Boxes:** `margin`, `padding`, solid `border`, `background-color`, `width`, `height`, their `min-` and `max-width`

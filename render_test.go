@@ -829,9 +829,6 @@ func (r *renderer) image(resources pdfDict, name string, s state) error {
 	// An image fills the unit square, with its first row at the top.
 	b := src.Bounds()
 	m := matrix{1 / float64(b.Dx()), 0, 0, -1 / float64(b.Dy()), 0, 1}.mul(s.ctm)
-	if m[1] != 0 || m[2] != 0 {
-		return errors.New("rotation is not supported")
-	}
 	dst := r.img.SubImage(s.clip).(*image.RGBA)
 	xdraw.CatmullRom.Transform(dst, f64.Aff3{m[0], m[2], m[4], m[1], m[3], m[5]}, src, b, draw.Over, nil)
 	return nil
