@@ -11,7 +11,6 @@ import (
 	"io"
 	"math"
 
-	"codeberg.org/go-pdf/fpdf"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
@@ -718,6 +717,11 @@ func (r *renderer) helvetica(d pdfDict) (*glyphs, error) {
 			names[name] = sfnt.GlyphIndex(i)
 		}
 	}
+	// Acrobat knows this name, but not the usual Idotaccent.
+	if names["Idot"], err = f.GlyphIndex(&g.buf, 'İ'); err != nil {
+		return nil, err
+	}
+	delete(names, "Idotaccent")
 	enc, err := r.doc.dict(d["Encoding"])
 	if err != nil {
 		return nil, err
@@ -758,20 +762,20 @@ func (r *renderer) helvetica(d pdfDict) (*glyphs, error) {
 		}
 		return id, err
 	}
-	metrics := fpdf.New("P", "pt", "A4", "")
-	metrics.SetFont("Helvetica", "", 1000)
+	// Acrobat needs the widths, although the standard makes them optional for
+	// Helvetica.
+	widths, err := r.doc.numbers(d["Widths"])
+	if err != nil {
+		return nil, err
+	}
+	if d["FirstChar"] != 0.0 || d["LastChar"] != 255.0 || len(widths) != 256 || d["FontDescriptor"] == nil {
+		return nil, errors.New("Helvetica has no widths")
+	}
 	g.width = func(code int) (float64, error) {
-		if code < 32 {
-			// fpdf has no widths for the additional letters.
-			id, err := g.gid(code)
-			if err != nil {
-				return 0, err
-			}
-			upem := fixed.I(int(f.UnitsPerEm()))
-			a, err := f.GlyphAdvance(&g.buf, id, upem, font.HintingNone)
-			return float64(a) / float64(upem), err
+		if widths[code] <= 0 {
+			return 0, errors.New("no width in the PDF")
 		}
-		return metrics.GetStringWidth(string([]byte{byte(code)})) / 1000, nil
+		return widths[code] / 1000, nil
 	}
 	return g, nil
 }

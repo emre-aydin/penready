@@ -53,6 +53,8 @@ changes, also look at the PDFs in a real viewer.
 - `read_test.go` is a strict PDF reader for the tests. It knows only what penready writes, so a new kind of object may
   need an addition there.
 - The "on" state of check boxes must be named `Yes`. Apple's PDFKit loses the tick otherwise.
+- Acrobat needs `Widths` for the Helvetica of the form fields, or the extra letters overlap. It also knows `İ` only as
+  `Idot`. PDFKit hides both mistakes.
 - `SigFlags` is left out on purpose, because some tools take it as a sign that the document is already signed.
 
 ## Git

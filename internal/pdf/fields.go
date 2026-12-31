@@ -27,16 +27,18 @@ const (
 
 // Form fields use the standard font Helvetica, because viewers need all of its
 // characters while somebody types. Its usual encoding covers Western Europe;
-// the unused codes below 32 are assigned to more Latin letters.
+// the unused codes below 32 are assigned to more Latin letters. Acrobat knows İ
+// only as Idot, not as Idotaccent.
 var extraGlyphs = []struct {
 	r    rune
 	name string
+	like byte // a letter with the same width in Helvetica
 }{
-	{'Ğ', "Gbreve"}, {'ğ', "gbreve"}, {'İ', "Idotaccent"}, {'ı', "dotlessi"}, {'Ş', "Scedilla"}, {'ş', "scedilla"},
-	{'Ą', "Aogonek"}, {'ą', "aogonek"}, {'Ć', "Cacute"}, {'ć', "cacute"}, {'Ę', "Eogonek"}, {'ę', "eogonek"},
-	{'Ł', "Lslash"}, {'ł', "lslash"}, {'Ń', "Nacute"}, {'ń', "nacute"}, {'Ś', "Sacute"}, {'ś', "sacute"},
-	{'Ź', "Zacute"}, {'ź', "zacute"}, {'Ż', "Zdotaccent"}, {'ż', "zdotaccent"}, {'Č', "Ccaron"}, {'č', "ccaron"},
-	{'Ě', "Ecaron"}, {'ě', "ecaron"}, {'Ř', "Rcaron"}, {'ř', "rcaron"},
+	{'Ğ', "Gbreve", 'G'}, {'ğ', "gbreve", 'g'}, {'İ', "Idot", 'I'}, {'ı', "dotlessi", 'I'}, {'Ş', "Scedilla", 'S'}, {'ş', "scedilla", 's'},
+	{'Ą', "Aogonek", 'A'}, {'ą', "aogonek", 'a'}, {'Ć', "Cacute", 'C'}, {'ć', "cacute", 'c'}, {'Ę', "Eogonek", 'E'}, {'ę', "eogonek", 'e'},
+	{'Ł', "Lslash", 'L'}, {'ł', "lslash", 'l'}, {'Ń', "Nacute", 'N'}, {'ń', "nacute", 'n'}, {'Ś', "Sacute", 'S'}, {'ś', "sacute", 's'},
+	{'Ź', "Zacute", 'Z'}, {'ź', "zacute", 'z'}, {'Ż', "Zdotaccent", 'Z'}, {'ż', "zdotaccent", 'z'}, {'Č', "Ccaron", 'C'}, {'č', "ccaron", 'c'},
+	{'Ě', "Ecaron", 'E'}, {'ě', "ecaron", 'e'}, {'Ř', "Rcaron", 'R'}, {'ř', "rcaron", 'r'},
 }
 
 var extraCodes = func() map[rune]byte {
@@ -50,6 +52,14 @@ var extraCodes = func() map[rune]byte {
 		code++
 	}
 	return m
+}()
+
+// likeCodes has a letter of the same width for the code of each extra letter.
+var likeCodes = func() (codes [256]byte) {
+	for _, g := range extraGlyphs {
+		codes[extraCodes[g.r]] = g.like
+	}
+	return codes
 }()
 
 func encode(s string) ([]byte, error) {
@@ -108,7 +118,19 @@ func addFields(file *file, pageH float64, fields []placed) (map[int][]string, er
 		differences = append(differences, name(g.name))
 		next++
 	}
+	// Without widths, Acrobat draws the extra letters on top of each other.
+	widths := make([]float64, 256)
+	for c := range widths {
+		if c >= 32 || likeCodes[byte(c)] != 0 {
+			widths[c] = f.width([]byte{byte(c)}, 1000)
+		}
+	}
+	descriptor := f.add(dict{
+		"Type": "/FontDescriptor", "FontName": "/Helvetica", "Flags": "32", "FontBBox": "[-166 -225 1000 931]",
+		"ItalicAngle": "0", "Ascent": "718", "Descent": "-207", "CapHeight": "718", "StemV": "88",
+	}.String())
 	f.font = f.add(dict{
+		"FirstChar": "0", "LastChar": "255", "Widths": numbers(widths...), "FontDescriptor": descriptor.String(),
 		"Type": "/Font", "Subtype": "/Type1", "BaseFont": "/Helvetica",
 		"Encoding": dict{
 			"Type": "/Encoding", "BaseEncoding": "/WinAnsiEncoding", "Differences": array(differences...),
@@ -281,8 +303,8 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 func (f *form) width(b []byte, size float64) float64 {
 	b = bytes.Clone(b)
 	for i, c := range b {
-		if c < 32 {
-			b[i] = 'n' // close enough for the extra letters
+		if like := likeCodes[c]; like != 0 {
+			b[i] = like
 		}
 	}
 	f.metrics.SetFont("Helvetica", "", size)

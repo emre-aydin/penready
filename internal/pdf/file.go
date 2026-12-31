@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ func array(items ...string) string { return "[" + strings.Join(items, " ") + "]"
 func numbers(values ...float64) string {
 	items := make([]string, len(values))
 	for i, v := range values {
-		items[i] = strconv.FormatFloat(v, 'f', 4, 64)
+		items[i] = strconv.FormatFloat(math.Round(v*1e4)/1e4, 'f', -1, 64)
 	}
 	return array(items...)
 }
