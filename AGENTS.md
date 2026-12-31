@@ -55,6 +55,9 @@ changes, also look at the PDFs in a real viewer.
 - The "on" state of check boxes must be named `Yes`. Apple's PDFKit loses the tick otherwise.
 - Acrobat needs `Widths` for the Helvetica of the form fields, or the extra letters overlap. It also knows `İ` only as
   `Idot`. PDFKit hides both mistakes.
+- Poppler's `pdftoppm` leaves out `İ` in form fields, because Ubuntu's Helvetica substitute does not know `Idot`. This is
+  accepted: Papers, Chrome and Firefox show it. Do not build the letter from `I` and a dot: Firefox reads the value of a
+  field from the drawn text.
 - `SigFlags` is left out on purpose, because some tools take it as a sign that the document is already signed.
 
 ## Git
