@@ -10,11 +10,16 @@ Go and golangci-lint are pinned in `mise.toml`. The golangci-lint version is rep
 ```bash
 golangci-lint run ./...                              # includes go vet; settings in .golangci.yml
 go test -race ./...
+go test -run TestPages -artifacts .                  # keeps images of pages that look different
+go test -run TestPages -update .                     # new reference images, after intended changes
 go test -fuzz FuzzConvert -fuzztime 40s .            # after changes to parsing or layout
 go run ./cmd/penready examples/order-form.html       # writes examples/order-form.pdf
 ```
 
-Tests do not show whether a page looks right. After layout or drawing changes, convert the examples and look at the PDFs.
+`TestPages` compares the examples and `testdata/pages/*.html` with reference images. It only knows that a page has
+changed, not that it is right: look at every new reference image before you keep it. The images come from a small PDF
+renderer in `render_test.go`, which shows text in fields in the Go font instead of Helvetica. After larger drawing
+changes, also look at the PDFs in a real viewer.
 
 ## Structure
 
@@ -27,6 +32,7 @@ Tests do not show whether a page looks right. After layout or drawing changes, c
 | `internal/layout` | HTML and CSS to drawing operations per page; `attrs.go` lists the allowed attributes |
 | `internal/pdf` | draws with fpdf, then adds the form fields with pdfcpu |
 | `cmd/penready` | thin command line wrapper |
+| `testdata/pages` | test pages and reference images for `TestPages` |
 
 ## Rules
 
@@ -36,7 +42,8 @@ Tests do not show whether a page looks right. After layout or drawing changes, c
 - **Never render something wrong silently.** Unsupported or invalid input is an error. Report it through `problems`, so
   that the caller sees all of them at once, and write nothing to the output.
 - **Never load anything from the network.**
-- A new HTML or CSS feature needs a test, an error for the parts that are left out, and an update of the README.
+- A new HTML or CSS feature needs a test, an error for the parts that are left out, and an update of the README. If it
+  changes how a page looks, add it to a page in `testdata/pages`.
 
 ## Pitfalls
 

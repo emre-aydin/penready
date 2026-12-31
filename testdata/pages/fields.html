@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<title>Fields</title>
+<style>
+  @page { size: 300pt 400pt; margin: 15pt }
+  body { font-size: 10pt; line-height: 1.4 }
+  div { margin-bottom: 6pt }
+  input[type=text], textarea, select { width: 100% }
+</style>
+<div><input type="text" name="left" value="Ayşe Yılmaz, Łódź"></div>
+<div><input type="text" name="letters" value="ĞğİıŞşĄąĆćĘęŁłŃńŚśŹźŻżČčĚěŘř"></div>
+<div><input type="text" name="center" value="centred" style="text-align:center"></div>
+<div><input type="text" name="right" value="right, 14pt, red" style="text-align:right;font-size:14pt;color:#c00000"></div>
+<div><input type="text" name="empty"></div>
+<div><input type="text" name="long" value="This value is longer than the field, so its end is cut off" style="width:150pt"></div>
+<div><textarea name="lines" rows="4">First line
+This line is too long for the field and continues on the next one, as in a browser</textarea></div>
+<div><select name="country"><option value="DE">Germany</option><option value="TR" selected>Türkiye</option></select></div>
+<div><input type="checkbox" name="off"> off <input type="checkbox" name="on" checked> on
+  <input type="checkbox" name="big" checked style="width:24pt;height:24pt;color:#0050c0"> big</div>
+<div><input type="radio" name="r" value="a"> off <input type="radio" name="r" value="b" checked> on</div>
+<div data-signature="customer" data-anchor="/sign/" style="width:150pt;height:40pt"></div>

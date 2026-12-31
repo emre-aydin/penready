@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<title>Page breaks</title>
+<style>
+  @page { size: 220pt 160pt; margin: 12pt }
+  body { font-size: 9pt; line-height: 12pt }
+  header, footer { color: #66708f; font-size: 7pt }
+  header { border-bottom: 1pt solid #66708f; margin-bottom: 4pt }
+  .box { border: 2pt solid #c00000; background: #fff0f0; padding: 4pt }
+  table { border-collapse: collapse; width: 100% }
+  th { background: #1b2440; color: white; text-align: left }
+  td { border-bottom: 1pt solid #808080 }
+  .keep { break-inside: avoid; background: #d0e0ff }
+</style>
+<header data-page-header>Header</header>
+<footer data-page-footer>Page <span data-page-number></span> of <span data-page-count></span></footer>
+<div class="box">A box<br>that<br>is<br>higher<br>than<br>the<br>page<br>has<br>no<br>border<br>at<br>the break</div>
+<table>
+  <thead><tr><th>Header</th><th>repeats</th></tr></thead>
+  <tr><td>1</td><td>one</td></tr><tr><td>2</td><td>two</td></tr><tr><td>3</td><td>three</td></tr>
+  <tr><td>4</td><td>four</td></tr><tr><td>5</td><td>five</td></tr><tr><td>6</td><td>six</td></tr>
+  <tr><td>7</td><td>seven</td></tr>
+</table>
+<div class="keep">These<br>lines<br>stay<br>on<br>one<br>page</div>
+<p style="break-before:page">The last page</p>

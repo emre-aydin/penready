@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<title>Boxes</title>
+<style>
+  @page { size: 300pt 300pt; margin: 15pt }
+  body { font-size: 9pt; line-height: 1.3 }
+  div { margin-bottom: 8pt }
+  .borders { border-style: solid; border-width: 1pt 3pt 5pt 7pt; border-color: red green blue orange; padding: 6pt; background: #eeeeee }
+  .row { display: flex; gap: 10pt; align-items: center; justify-content: space-between }
+  .row div { background: #d0e0ff; padding: 4pt; margin: 0 }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 8pt }
+  th { background: #1b2440; color: white; text-align: left }
+  th, td { border: 1pt solid #808080; padding: 3pt }
+  .apart { border-collapse: separate; border-spacing: 4pt }
+</style>
+<div class="borders">Every side has another border</div>
+<div style="width:50%;margin-left:auto;background:#ffe0b0;padding:4pt">Half as wide, on the right</div>
+<div class="row"><div>one</div><div>two<br>lines</div><div style="flex:1">takes the rest</div></div>
+<table>
+  <thead><tr><th>Name</th><th>Price</th></tr></thead>
+  <tr><td>Desk</td><td style="text-align:right">2,160.00</td></tr>
+  <tr><td colspan="2">across both columns</td></tr>
+</table>
+<table class="apart"><tr><td>separate</td><td style="vertical-align:bottom">bottom</td><td>two<br>lines</td></tr></table>
