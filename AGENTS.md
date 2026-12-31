@@ -55,5 +55,6 @@ changes, also look at the PDFs in a real viewer.
 
 ## Git
 
+- Always work on `main`. Do not create branches or pull requests; commit and push directly to `main`.
 - Never commit PDFs.
 - Commit or push only when asked. Do not add AI tools as authors or co-authors.
