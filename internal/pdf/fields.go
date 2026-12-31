@@ -1,15 +1,13 @@
 package pdf
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
-	"golang.org/x/text/encoding/charmap"
-
 	"github.com/emre-aydin/penready/internal/css"
+	"github.com/emre-aydin/penready/internal/fonts"
 	"github.com/emre-aydin/penready/internal/layout"
 )
 
@@ -23,75 +21,6 @@ const (
 	flagRadio     = 1 << 15
 	flagCombo     = 1 << 17
 )
-
-// Form fields use the standard font Helvetica, because viewers need all of its
-// characters while somebody types. Its usual encoding covers Western Europe;
-// the unused codes below 32 are assigned to more Latin letters. Acrobat knows İ
-// only as Idot, not as Idotaccent.
-var extraGlyphs = []struct {
-	r    rune
-	name string
-	like byte // a letter with the same width in Helvetica
-}{
-	{'Ğ', "Gbreve", 'G'}, {'ğ', "gbreve", 'g'}, {'İ', "Idot", 'I'}, {'ı', "dotlessi", 'I'}, {'Ş', "Scedilla", 'S'}, {'ş', "scedilla", 's'},
-	{'Ą', "Aogonek", 'A'}, {'ą', "aogonek", 'a'}, {'Ć', "Cacute", 'C'}, {'ć', "cacute", 'c'}, {'Ę', "Eogonek", 'E'}, {'ę', "eogonek", 'e'},
-	{'Ł', "Lslash", 'L'}, {'ł', "lslash", 'l'}, {'Ń', "Nacute", 'N'}, {'ń', "nacute", 'n'}, {'Ś', "Sacute", 'S'}, {'ś', "sacute", 's'},
-	{'Ź', "Zacute", 'Z'}, {'ź', "zacute", 'z'}, {'Ż', "Zdotaccent", 'Z'}, {'ż', "zdotaccent", 'z'}, {'Č', "Ccaron", 'C'}, {'č', "ccaron", 'c'},
-	{'Ě', "Ecaron", 'E'}, {'ě', "ecaron", 'e'}, {'Ř', "Rcaron", 'R'}, {'ř', "rcaron", 'r'},
-}
-
-var extraCodes = func() map[rune]byte {
-	m := map[rune]byte{}
-	code := byte(1)
-	for _, g := range extraGlyphs {
-		for code == '\t' || code == '\n' || code == '\r' {
-			code++
-		}
-		m[g.r] = code
-		code++
-	}
-	return m
-}()
-
-// helvetica has the width of each code at size 1000, or 0 if it is not used.
-var helvetica = func() (widths [256]float64) {
-	copy(widths[32:], []float64{ // 16 characters per line, in the order of Windows-1252
-		278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-		556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-		1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-		667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-		333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-		556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 350,
-		556, 350, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
-		350, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 350, 500, 667,
-		278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333,
-		400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611,
-		667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
-		722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
-		556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278,
-		556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
-	})
-	for _, g := range extraGlyphs {
-		widths[extraCodes[g.r]] = widths[g.like]
-	}
-	return widths
-}()
-
-func encode(s string) ([]byte, error) {
-	var out []byte
-	for _, r := range s {
-		if c, ok := extraCodes[r]; ok {
-			out = append(out, c)
-			continue
-		}
-		c, ok := charmap.Windows1252.EncodeRune(r)
-		if !ok || r < 32 && r != '\n' {
-			return nil, fmt.Errorf("character %q (U+%04X) is not supported in form fields", r, r)
-		}
-		out = append(out, c)
-	}
-	return out, nil
-}
 
 func rgb(c css.Color) string {
 	return fmt.Sprintf("%.3f %.3f %.3f", float64(c.R)/255, float64(c.G)/255, float64(c.B)/255)
@@ -125,12 +54,12 @@ func addFields(file *file, pages []ref, pageH float64, fields []placed) (acroFor
 
 	var differences []string
 	next := byte(0)
-	for _, g := range extraGlyphs {
-		if code := extraCodes[g.r]; code != next {
+	for _, g := range fonts.HelveticaExtras {
+		if code := g.Code; code != next {
 			differences = append(differences, strconv.Itoa(int(code)))
 			next = code
 		}
-		differences = append(differences, name(g.name))
+		differences = append(differences, name(g.Name))
 		next++
 	}
 	descriptor := f.add(dict{
@@ -139,7 +68,7 @@ func addFields(file *file, pages []ref, pageH float64, fields []placed) (acroFor
 	}.String())
 	// Without widths, Acrobat draws the extra letters on top of each other.
 	f.font = f.add(dict{
-		"FirstChar": "0", "LastChar": "255", "Widths": array(numbers(helvetica[:]...)), "FontDescriptor": descriptor.String(),
+		"FirstChar": "0", "LastChar": "255", "Widths": array(numbers(fonts.HelveticaWidths[:]...)), "FontDescriptor": descriptor.String(),
 		"Type": "/Font", "Subtype": "/Type1", "BaseFont": "/Helvetica",
 		"Encoding": dict{
 			"Type": "/Encoding", "BaseEncoding": "/WinAnsiEncoding", "Differences": array(differences...),
@@ -243,7 +172,7 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 		flags |= flagCombo
 		var options []string
 		for _, o := range fd.Options {
-			if _, err := encode(o.Label); err != nil {
+			if _, err := fonts.EncodeHelvetica(o.Label); err != nil {
 				return 0, err
 			}
 			options = append(options, array(text(o.Value), text(o.Label)))
@@ -278,22 +207,22 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 
 	var content strings.Builder
 	fmt.Fprintf(&content, "/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style)
-	lines, err := wrap(shown, fd)
+	lines, err := fonts.FieldLines(shown, fd.Multiline, fd.FontSize, fd.w)
 	if err != nil {
 		return 0, err
 	}
 	size := fd.FontSize
-	lead := size * 1.156
+	lead := size * fonts.FieldLead
 	y := (fd.h-size)/2 + size*0.22
 	if fd.Multiline {
-		y = fd.h - 2 - size*0.93
+		y = fd.h - fonts.FieldPadding - size*fonts.FieldAscent
 	}
 	for _, ln := range lines {
-		x := 2.0
+		x := float64(fonts.FieldPadding)
 		if quad != 0 {
-			x = (fd.w - width(ln, size)) * float64(quad) / 2
+			x = (fd.w - fonts.HelveticaWidth(ln, size)) * float64(quad) / 2
 			if quad == 2 {
-				x -= 2
+				x -= fonts.FieldPadding
 			}
 		}
 		fmt.Fprintf(&content, "1 0 0 1 %.2f %.2f Tm <%X> Tj ", x, y, ln)
@@ -301,41 +230,6 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 	}
 	d["AP"] = dict{"N": f.appearance(fd.w, fd.h, content.String()+"ET Q EMC")}.String()
 	return flags, nil
-}
-
-// width returns the width of encoded text in Helvetica.
-func width(b []byte, size float64) (w float64) {
-	for _, c := range b {
-		w += helvetica[c]
-	}
-	return w * size / 1000
-}
-
-func wrap(s string, fd placed) ([][]byte, error) {
-	enc, err := encode(s)
-	if err != nil || len(enc) == 0 {
-		return nil, err
-	}
-	if !fd.Multiline {
-		return [][]byte{enc}, nil
-	}
-	var lines [][]byte
-	for par := range bytes.SplitSeq(enc, []byte("\n")) {
-		var cur []byte
-		for i, word := range bytes.Split(par, []byte(" ")) {
-			next := word
-			if i > 0 {
-				next = append(append(bytes.Clone(cur), ' '), word...)
-			}
-			if i > 0 && width(next, fd.FontSize) > fd.w-4 {
-				lines = append(lines, cur)
-				next = word
-			}
-			cur = next
-		}
-		lines = append(lines, cur)
-	}
-	return lines, nil
 }
 
 // button sets the appearance of a checkbox or radio button. The value goes to

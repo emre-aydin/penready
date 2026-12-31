@@ -317,6 +317,43 @@ func TestOptionsWithoutValue(t *testing.T) {
 	}
 }
 
+func TestValuesFitTheirFields(t *testing.T) {
+	const words = "one two three four five six seven eight nine ten"
+	for _, src := range []string{
+		`<input name="a" value="Tortoise &amp; Sons">`,
+		`<input name="a" style="width:60pt" placeholder="` + words + `">`,
+		`<textarea name="a" rows="3">one` + "\ntwo\nthree\n\n" + `</textarea>`,
+		`<textarea name="a" rows="1" style="font-size:20pt">one</textarea>`,
+		`<select name="a"><option>` + words + `</select>`,
+		`<select name="a" style="padding:0;font-family:monospace"><option>MMMMMMMMMMMMMMMMMMMM</select>`,
+		`<select name="a" style="padding:0"><option>@@@@@@@@@@@@@@@@@@@@%%%%%%%%%%</select>`,
+		`<select name="a" style="width:60pt"><option value="` + words + `">One</select>`,
+	} {
+		if _, err := try(t, src); err != nil {
+			t.Errorf("%s\n  %v", src, err)
+		}
+	}
+	for src, want := range map[string]string{
+		`<input name="a" style="width:60pt" value="` + words + `">`:                    "wide, but the field has room for 54.5pt",
+		`<input name="a" style="width:60pt;text-align:right" value="` + words + `">`:   `value of field "a" does not fit`,
+		`<textarea name="a" rows="2" style="width:80pt">` + words + `</textarea>`:      "than the field has room for (2)",
+		`<textarea name="a" rows="2">` + "one\ntwo\nthree" + `</textarea>`:             "more lines (3) than the field has room for (2)",
+		`<textarea name="a" style="width:60pt">Donaudampfschifffahrt</textarea>`:       "wide, but the field",
+		`<textarea name="a" style="height:8pt">one</textarea>`:                         "more lines (1) than the field has room for (0)",
+		`<select name="a" style="width:60pt"><option value="1">` + words + `</select>`: "wide, but the field",
+		`<input name="a" value="漢">`:                                                   `field "a": character '漢'`,
+	} {
+		if _, err := try(t, src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\n  got %v, want %q", src, err, want)
+		}
+	}
+	_, err := try(t, `<input name="a" value="漢"><input name="b" style="width:20pt" value="`+words+`">`)
+	var e *Error
+	if !errors.As(err, &e) || len(e.Problems) != 2 {
+		t.Errorf("want both problems, got %v", err)
+	}
+}
+
 func TestProblemsAreReported(t *testing.T) {
 	for src, want := range map[string]string{
 		`<p style="float:left">x`:                               `property "float" is not supported`,

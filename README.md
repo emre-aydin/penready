@@ -52,6 +52,8 @@ returns a `*penready.Error` that lists all of them.
 - An option with `value=""`, such as "Please choose", gets its label as value. In a `required` drop-down it is left out, so
   that the field starts empty.
 - `number`, `date` and `email` fields accept any text, because PDF has no equivalent without JavaScript.
+- A `value` that does not fit its field is an error, because its end would not be visible. This also applies to the text of
+  a `<textarea>` and to the selected option of a drop-down. What people type into the PDF later is not limited.
 - Text in fields is limited to Western European, Turkish, Polish and most Czech letters.
 
 ## Signatures
@@ -78,6 +80,7 @@ sentence is worse than an error. It reports all problems it finds together, amon
 - broken markup that a browser would silently repair: unclosed or wrongly nested tags, unclosed comments, content in the
   wrong part of a table (end tags that HTML allows to leave out, such as `</li>`, are fine)
 - content that runs off the edge of the page
+- field values that are cut off, because the field is too small
 - fields without a unique name, missing images, links without a target, and characters that the font does not have
 
 Your own `data-*` attributes and those that only matter in a browser, such as `aria-*` or `autocomplete`, are ignored.

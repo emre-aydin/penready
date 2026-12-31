@@ -194,6 +194,7 @@ func Layout(src Source, set *fonts.Set) (*Document, error) {
 	}
 	checkLinks(doc, p)
 	checkBounds(doc, p)
+	checkValues(doc, p)
 	if len(p.list) > 0 {
 		return nil, &Error{p.list}
 	}
