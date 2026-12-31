@@ -16,6 +16,9 @@ type tableRow struct {
 	first, last int
 	// Page breaks set on the row, or on the row group that it starts or ends.
 	breakBefore, breakAfter, keepNext bool
+	// keep is the number of rows from this one on that break-inside: avoid
+	// keeps together. It is only set on the first of them.
+	keep int
 }
 
 type table struct {
@@ -62,6 +65,15 @@ func (e *engine) table(b *box) *table {
 			rows[0].breakBefore = rows[0].breakBefore || c.style.BreakBefore
 			rows[n-1].breakAfter = rows[n-1].breakAfter || c.style.BreakAfter
 			rows[n-1].keepNext = rows[n-1].keepNext || c.style.KeepNext
+			if c.style.KeepInside {
+				start := 0
+				for i := range rows {
+					if i+1 == n || rows[i].breakAfter || rows[i+1].breakBefore {
+						rows[start].keep = i + 1 - start
+						start = i + 1
+					}
+				}
+			}
 		}
 	}
 	t.heads = len(head)
@@ -396,6 +408,46 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		return y + gap
 	}
 
+	repeat := heads > 0 && headH < e.pageH/2
+	// fits reports whether rows of height h from row r on fit on one page,
+	// with everything that has to be above them.
+	fits := func(r int, h float64) bool {
+		if !t.rows[r].head && (repeat || r == heads) {
+			h += headH
+		}
+		if r <= heads {
+			h += e.edge(b, top) + gap
+		}
+		return h <= e.pageH+eps
+	}
+	// unit returns the last row that must not be separated from row r. A row
+	// group that is higher than a page is split.
+	unit := func(r int) int {
+		if last := r + t.rows[r].keep - 1; last > t.rows[r].last && fits(r, height(r, last)) {
+			return last
+		}
+		return t.rows[r].last
+	}
+	// needed returns the height that has to be free on the page for row r.
+	needed := func(r int) float64 {
+		end := unit(r)
+		if n := end + 1; n < len(t.rows) && t.rows[end].keepNext {
+			for _, last := range []int{unit(n), t.rows[n].last} {
+				if h := height(r, last); fits(r, h) {
+					return h
+				}
+			}
+		}
+		return height(r, end)
+	}
+	// Keep the header with the first row.
+	start := needed(0)
+	if heads > 0 && len(t.rows) > heads {
+		if with := headH + needed(heads); with <= e.pageH {
+			start = math.Max(start, with)
+		}
+	}
+
 	y += gap
 	for r, row := range t.rows {
 		if r < row.last && row.breakAfter || r > row.first && row.breakBefore {
@@ -406,10 +458,9 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 			y = next(r, draw(r, y))
 			continue
 		}
-		need := height(r, row.last)
 		if row.first < row.last && e.paged {
-			total := need
-			if !row.head && headH < e.pageH/2 {
+			total := height(r, row.last)
+			if !row.head && repeat {
 				total += headH // it is repeated
 			}
 			if total > e.pageH+eps {
@@ -417,14 +468,9 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 					row.last-r+1, shorten(collapse(boxText(row.box))))
 			}
 		}
-		if n := row.last + 1; n < len(t.rows) && t.rows[row.last].keepNext {
-			need += gap + height(n, t.rows[n].last)
-		}
-		if r == 0 && heads > 0 && len(t.rows) > heads {
-			// Keep the header with the first row.
-			if with := headH + height(heads, t.rows[heads].last); with <= e.pageH {
-				need = math.Max(need, with)
-			}
+		need := start
+		if r > 0 {
+			need = needed(r)
 		}
 		if row.breakBefore && r > 0 && r != heads { // else see breakBefore
 			y = e.nextPage(y)
@@ -436,7 +482,7 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 				y = e.fit(y, need)
 			}
 			if r > 0 && !row.head && (e.page(y) > before || e.offset(y) <= eps) {
-				if heads > 0 && headH < e.pageH/2 {
+				if repeat {
 					for h := range heads {
 						y = draw(h, y) + gap
 					}
@@ -458,6 +504,7 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 			}
 		}
 	}
+	e.lead = gap + start
 	return y
 }
 

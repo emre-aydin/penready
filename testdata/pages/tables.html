@@ -9,6 +9,7 @@
   .lines thead tr { background: #d0e0ff }
   .odd { background: #f0f0d0 }
   .top { vertical-align: top }
+  .keep { break-inside: avoid; background: #d0ffd0 }
 </style>
 <table>
   <tr><td rowspan="2">Hosting</td><td>Server</td><td>40</td></tr>
@@ -29,4 +30,23 @@
   <tr class="odd"><td rowspan="3">next page</td><td>9</td><td>10</td></tr>
   <tr class="odd"><td>11</td><td>12</td></tr>
   <tr class="odd"><td>13</td><td>14</td></tr>
+</table>
+<table class="lines">
+  <thead><tr><th>Group</th><th>Row</th></tr></thead>
+  <tbody class="keep">
+    <tr><td>first 1</td><td>1</td></tr>
+    <tr><td>first 2</td><td>2</td></tr>
+    <tr><td>first 3</td><td>3</td></tr>
+    <tr><td>first 4</td><td>4</td></tr>
+    <tr><td>first 5</td><td>5</td></tr>
+  </tbody>
+  <tbody class="keep">
+    <tr><td>second 1</td><td>1</td></tr>
+    <tr><td>second 2</td><td>2</td></tr>
+    <tr><td>second 3</td><td>3</td></tr>
+    <tr><td>second 4</td><td>4</td></tr>
+    <tr><td>second 5</td><td>5</td></tr>
+    <tr><td>second 6</td><td>6</td></tr>
+    <tr><td>second 7</td><td>7</td></tr>
+  </tbody>
 </table>

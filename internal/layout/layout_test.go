@@ -334,17 +334,7 @@ func TestBreakAroundRowGroup(t *testing.T) {
 		`<table style="border-spacing:2pt"><tr style="break-before:page"><td>a</table>`:                         "a",
 		`<p>x</p><table><thead><tr><th>h<tbody><tr style="break-before:page"><td>a</table>`:                     "x|h a",
 	} {
-		var pages []string
-		for _, ops := range render(t, html).Pages {
-			var texts []string
-			for _, op := range ops {
-				if op.Text != "" {
-					texts = append(texts, op.Text)
-				}
-			}
-			pages = append(pages, strings.Join(texts, " "))
-		}
-		if got := strings.Join(pages, "|"); got != want {
+		if got := pageTexts(render(t, html)); got != want {
 			t.Errorf("%s: got %q, want %q", html, got, want)
 		}
 	}
@@ -354,6 +344,52 @@ func TestBreakAroundRowGroup(t *testing.T) {
 	if page, _ := find(t, doc, "b"); len(doc.Pages) != 2 || page != 1 {
 		t.Errorf("break-after: avoid: b is on page %d of %d", page+1, len(doc.Pages))
 	}
+}
+
+func TestKeepRowGroup(t *testing.T) {
+	// A page is 200pt high.
+	const css = `<style>@page { size: 300pt 300pt; margin: 50pt } body, p, h1 { margin: 0; font-size: 10pt }
+		table { border-spacing: 0 } td, th { padding: 0 } .keep { break-inside: avoid } .next { break-after: avoid }
+		tr { height: 50pt } .low { height: 20pt }</style>`
+	for html, want := range map[string]string{
+		`<table><tbody><tr><td>a<tr><td>b<tbody><tr><td>c<tr><td>d<tr><td>e</table>`:              "a b c d|e",
+		`<table><tbody><tr><td>a<tr><td>b<tbody class="keep"><tr><td>c<tr><td>d<tr><td>e</table>`: "a b|c d e",
+		// With the repeated header, and with the header at the start of the table.
+		`<table><thead><tr class="low"><th>h<tbody><tr><td>a<tr><td>b<tbody class="keep"><tr><td>c<tr><td>d</table>`:         "h a b|h c d",
+		`<div style="height:100pt">x</div><table><thead><tr class="low"><th>h<tbody class="keep"><tr><td>a<tr><td>b</table>`: "x|h a b",
+		// Higher than a page, also only because of the header: split where the page ends.
+		`<table><tbody><tr><td>a<tbody class="keep"><tr><td>b<tr><td>c<tr><td>d<tr><td>e<tr><td>f</table>`:                    "a b c d|e f",
+		`<table><thead><tr class="low"><th>h<tbody><tr><td>a<tbody class="keep"><tr><td>b<tr><td>c<tr><td>d<tr><td>e</table>`: "h a b c|h d e",
+		// No empty page before a group that fits a page only without the spacing.
+		`<table style="border-spacing:4pt"><tbody class="keep"><tr><td>a<tr><td>b<tr><td>c<tr style="height:37pt"><td>d</table>`: "a b c|d",
+		// Together with joined rows, page breaks and break-after: avoid.
+		`<table><tbody><tr><td>a<tr><td>b<tbody class="keep"><tr><td rowspan="2">c<td>d<tr><td>e<tr><td>f<td>g</table>`:                      "a b|c d e f g",
+		`<table><tbody><tr><td>a<tr><td>b<tbody class="keep"><tr><td>c<tr style="break-after:page"><td>d<tr><td>e<tr><td>f<tr><td>g</table>`: "a b c d|e f g",
+		`<table><tbody><tr><td>a<tr class="next"><td>b<tbody class="keep"><tr><td>c<tr><td>d<tr><td>e</table>`:                               "a|b c d e",
+		`<table><tbody><tr><td>a<tr><td>b<tbody class="keep next"><tr><td>c<tr><td>d<tbody><tr><td>e</table>`:                                "a b|c d e",
+		// A heading stays with the first group.
+		`<div style="height:100pt">x</div><h1>title</h1><table><tbody class="keep"><tr><td>a<tr><td>b</table>`: "x|title a b",
+		`<div style="height:100pt">x</div><h1>title</h1><table><tr><td>a<tr><td>b</table>`:                     "x title a|b",
+	} {
+		if got := pageTexts(render(t, css+html)); got != want {
+			t.Errorf("%s: got %q, want %q", html, got, want)
+		}
+	}
+}
+
+// pageTexts returns the texts of a document, with a line between pages.
+func pageTexts(doc *Document) string {
+	var pages []string
+	for _, ops := range doc.Pages {
+		var texts []string
+		for _, op := range ops {
+			if op.Text != "" {
+				texts = append(texts, op.Text)
+			}
+		}
+		pages = append(pages, strings.Join(texts, " "))
+	}
+	return strings.Join(pages, "|")
 }
 
 func TestRowspanBackgroundAndBorders(t *testing.T) {

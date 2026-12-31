@@ -60,6 +60,7 @@ type engine struct {
 
 	marker   *pendingMarker
 	baseline float64 // of the first line laid out since it was last reset to NaN
+	lead     float64 // height of the last table up to its first possible page break
 	heights  map[sizeKey]measured
 	widths   map[*box][2]float64
 	borders  map[*box][4]Border // resolved borders of collapsed tables
@@ -76,7 +77,7 @@ type sizeKey struct {
 	w float64
 }
 
-type measured struct{ height, baseline float64 }
+type measured struct{ height, baseline, lead float64 }
 
 func (e *engine) page(y float64) int {
 	if !e.paged {
@@ -144,9 +145,9 @@ func (e *engine) measure(b *box, w float64) measured {
 	}
 	var m measured
 	e.trial(false, func() {
-		e.baseline = math.NaN()
+		e.baseline, e.lead = math.NaN(), 0
 		m.height = e.layout(b, 0, 0, w, 0)
-		m.baseline = e.baseline
+		m.baseline, m.lead = e.baseline, e.lead
 	})
 	e.heights[key] = m
 	return m
@@ -431,13 +432,17 @@ func (e *engine) keep(c *box, rest []*box, y, w, cw float64) float64 {
 			}
 			follow := 2 * lineHeight(next.style, nil)
 			if !next.inline() {
-				h := e.measure(next, e.width(next, w, false)).height
+				m := e.measure(next, e.width(next, w, false))
+				h, margin := m.height, math.Max(marginTop(next), marginBottom(c))
 				if next.kind != kindTable && !next.style.KeepInside && !next.style.KeepNext {
 					h = math.Min(h, 3*next.style.FontSize)
 				} else if next.kind == kindTable && !next.style.KeepInside {
 					h = math.Min(h, 6*next.style.FontSize)
+					if lead := e.edge(next, top) + m.lead; need+margin+lead <= e.pageH {
+						h = math.Max(h, lead)
+					}
 				}
-				follow = h + math.Max(marginTop(next), marginBottom(c))
+				follow = h + margin
 			}
 			need += follow
 			break

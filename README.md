@@ -100,8 +100,7 @@ What it supports:
   variants, `box-sizing`, `display`
 - **Flexbox:** one row, with `gap`, `flex`, `justify-content` and `align-items`
 - **Tables:** `border-collapse`, `border-spacing`, repeated `<thead>`
-- **Pages:** `@page { size; margin }`, `break-inside`, and `break-before` and `break-after`, also on table rows and row
-  groups
+- **Pages:** `@page { size; margin }`, `break-before`, `break-after`, `break-inside`, also on table rows and row groups
 
 Not supported: grid, floats, positioning, wrapping flex rows, rounded corners, `calc()`, variables, SVG, and
 scripts that need shaping such as Arabic or Hindi. Images and style sheets must be local files or data URIs; nothing is
@@ -111,8 +110,8 @@ An element with `data-page-header` or `data-page-footer` is repeated on every pa
 `<span data-page-number></span>` and `<span data-page-count></span>`.
 
 Tables can continue on the next page, but only between rows. Rows that are joined by a cell with `rowspan` stay together;
-if they do not fit on one page, that is an error. To keep a table or any other block together, use
-`break-inside`:
+if they do not fit on one page, that is an error. To keep a table, a row group such as `<tbody>` or
+any other block together, use `break-inside`:
 
 ```css
 table, .keep-together { break-inside: avoid }
