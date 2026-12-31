@@ -3,6 +3,10 @@
 Converts HTML into PDF files that are ready for the pen: form controls become fillable PDF fields, and signature
 placeholders become signature fields. Pure Go, no browser needed.
 
+[![Video: HTML form controls become PDF fields](docs/demo.png)](docs/demo.mp4)
+
+[Watch the video](docs/demo.mp4) (80 seconds, no sound) to see how it works.
+
 ```bash
 go get github.com/emre-aydin/penready
 ```
