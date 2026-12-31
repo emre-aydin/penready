@@ -289,6 +289,73 @@ func TestRowspan(t *testing.T) {
 	}
 }
 
+func TestBreakAfterRow(t *testing.T) {
+	pageOf := func(doc *Document, text string) int {
+		page, _ := find(t, doc, text)
+		return page
+	}
+	doc := render(t, `<table><thead><tr><th>head</thead><tr style="break-after:page"><td>a<tr><td>b
+		<tr style="break-after:page"><td>c</table><p>below</p>`)
+	if len(doc.Pages) != 3 || pageOf(doc, "a") != 0 || pageOf(doc, "b") != 1 || pageOf(doc, "c") != 1 || pageOf(doc, "below") != 2 {
+		t.Errorf("%d pages", len(doc.Pages))
+	}
+	for page, want := range []int{1, 1, 0} {
+		if n := count(doc, page, func(op Op) bool { return op.Text == "head" }); n != want {
+			t.Errorf("page %d has %d headers, want %d", page+1, n, want)
+		}
+	}
+	// No empty page at the end, or if the row ends just where the page does.
+	doc = render(t, `<table style="border-spacing:2pt"><tr style="break-after:page"><td>a</table>`)
+	if len(doc.Pages) != 1 {
+		t.Errorf("%d pages, want 1", len(doc.Pages))
+	}
+	doc = render(t, `<style>@page { size: 300pt 300pt; margin: 50pt } body { margin: 0 }</style><table style="border-spacing:2pt">
+		<tr style="height:198pt;break-after:page"><td>a<tr><td>b</table>`)
+	if len(doc.Pages) != 2 {
+		t.Errorf("%d pages, want 2", len(doc.Pages))
+	}
+	doc = render(t, `<table><tr><td rowspan="2">a<td>b<tr style="break-after:page"><td>c<tr><td>d</table>`)
+	if len(doc.Pages) != 2 || pageOf(doc, "c") != 0 || pageOf(doc, "d") != 1 {
+		t.Errorf("after joined rows: %d pages", len(doc.Pages))
+	}
+}
+
+func TestBreakAroundRowGroup(t *testing.T) {
+	for html, want := range map[string]string{
+		`<table><tbody style="break-after:page"><tr><td>a<tr><td>b<tbody><tr><td>c</table>`:                                  "a b|c",
+		`<table><tbody><tr><td>a<tbody style="break-before:page"><tr><td>b<tr><td>c</table>`:                                 "a|b c",
+		`<table><tbody style="break-after:page"><tr><td>a<tbody style="break-before:page"><tr><td>b</table>`:                 "a|b",
+		`<table><tbody style="break-after:page"><tr><td>a</table><p>b</p>`:                                                   "a|b",
+		`<table><tbody><tr><td>a<tfoot style="break-before:page"><tr><td>b</table>`:                                          "a|b",
+		`<table><tbody style="break-after:page"><tr><td rowspan="2">a<td>b<tr><td>c<tbody><tr><td>d</table>`:                 "a b c|d",
+		`<style>tbody { break-before: page }</style><p>x</p><table><thead><tr><th>h<tbody><tr><td>a<tbody><tr><td>b</table>`: "x|h a|h b",
+		// No empty page before or after the table.
+		`<table style="border-spacing:2pt"><tbody style="break-before:page;break-after:page"><tr><td>a</table>`: "a",
+		`<table style="border-spacing:2pt"><tr style="break-before:page"><td>a</table>`:                         "a",
+		`<p>x</p><table><thead><tr><th>h<tbody><tr style="break-before:page"><td>a</table>`:                     "x|h a",
+	} {
+		var pages []string
+		for _, ops := range render(t, html).Pages {
+			var texts []string
+			for _, op := range ops {
+				if op.Text != "" {
+					texts = append(texts, op.Text)
+				}
+			}
+			pages = append(pages, strings.Join(texts, " "))
+		}
+		if got := strings.Join(pages, "|"); got != want {
+			t.Errorf("%s: got %q, want %q", html, got, want)
+		}
+	}
+	// Rows of a group with break-after: avoid stay with the next one.
+	doc := render(t, `<style>@page { size: 300pt 300pt; margin: 50pt } body { margin: 0 }</style><table>
+		<tr style="height:120pt"><td>a<tbody style="break-after:avoid"><tr style="height:40pt"><td>b<tbody><tr style="height:60pt"><td>c</table>`)
+	if page, _ := find(t, doc, "b"); len(doc.Pages) != 2 || page != 1 {
+		t.Errorf("break-after: avoid: b is on page %d of %d", page+1, len(doc.Pages))
+	}
+}
+
 func TestRowspanBackgroundAndBorders(t *testing.T) {
 	doc := render(t, `<table style="border-collapse:collapse"><tr style="background:#ff0000"><td rowspan="2" style="border:1pt solid black">a
 		<td style="border:1pt solid black">b<tr style="background:#0000ff"><td style="border:1pt solid black">c</table>`)
@@ -439,6 +506,7 @@ func TestProblemsAreReported(t *testing.T) {
 		`<table><thead><tr><td rowspan="2">x<tbody><tr><td>y</table>`:    "below the last row",
 		`<table><tr><td>a<td rowspan="2">b<tr><td colspan="2">c</table>`: "overlaps a cell with rowspan",
 		`<table><tr><td rowspan="2">x<td>a<tr style="break-before:page"><td>b</table>`:                 "page break between rows",
+		`<table><tr style="break-after:page"><td rowspan="2">x<td>a<tr><td>b</table>`:                  "page break between rows",
 		`<table><tr style="height:500pt"><td rowspan="2">x<td>a<tr style="height:500pt"><td>b</table>`: `higher than a page: 2 rows from "x a"`,
 		`<table><tr><td rowspan="2">x</table>`:                                                         "rowspan",
 		`<span style="padding:1px">x</span>`:                                                           "inline-block",
@@ -460,8 +528,8 @@ func TestProblemsAreReported(t *testing.T) {
 		`<input name="a" size="x">`:                                                                    `size="x"`,
 		`<textarea name="a" rows="0"></textarea>`:                                                      `rows="0"`,
 		`<ol start="x"><li>y</ol>`:                                                                     `start="x"`,
-		`<input type=radio name=r value=a checked><input type=radio name=r value=b checked>`:                                              `"r" has more than one checked button`,
-		`<table style="width:100pt"><tr><td><input name="a" style="width:90pt"><td>x</table>`:                                             `"a" is wider than its table cell`,
+		`<input type=radio name=r value=a checked><input type=radio name=r value=b checked>`:           `"r" has more than one checked button`,
+		`<table style="width:100pt"><tr><td><input name="a" style="width:90pt"><td>x</table>`:          `"a" is wider than its table cell`,
 		`<table><tr><td style="max-width:50pt"><input name="a" style="width:300pt"><td><input name="b" style="width:300pt"></table>`:      `field "a" overlaps the field "b"`,
 		`<div style="display:flex;width:100pt"><div style="width:50pt;flex-shrink:0"><input name="a" style="width:80pt"></div>text</div>`: `field "a" overlaps the text "text"`,
 		`<a href="#nope">x</a>`:                                 "no target",

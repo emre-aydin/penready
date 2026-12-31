@@ -387,7 +387,7 @@ func (e *engine) flow(parent *box, x, y, w float64) float64 {
 		}
 		first = false
 		y = e.advance(y, m)
-		if c.style.BreakBefore {
+		if e.breakBefore(c) {
 			y = e.nextPage(y)
 		}
 		cw := e.width(c, w, false)
@@ -403,7 +403,7 @@ func (e *engine) flow(parent *box, x, y, w float64) float64 {
 		}
 		y = e.layout(c, cx, y, cw, 0)
 		margin = marginBottom(c)
-		if c.style.BreakAfter {
+		if e.breakAfter(c) {
 			y, margin = e.nextPage(y), 0
 		}
 	}

@@ -14,12 +14,15 @@ type tableRow struct {
 	head       bool
 	// first and last are the rows that cells with rowspan join with this one.
 	first, last int
+	// Page breaks set on the row, or on the row group that it starts or ends.
+	breakBefore, breakAfter, keepNext bool
 }
 
 type table struct {
-	rows []tableRow
-	cols int
-	grid [][]*box // the cell at each row and column, or nil
+	rows  []tableRow
+	heads int // rows of the header, which come first
+	cols  int
+	grid  [][]*box // the cell at each row and column, or nil
 }
 
 // startsAbove reports whether a place is covered by a cell of a row above.
@@ -36,7 +39,8 @@ func (e *engine) table(b *box) *table {
 			t.cols = max(t.cols, c.col+c.colspan)
 		}
 		*dst = append(*dst, tableRow{box: r, group: group, cells: r.children,
-			head: group != nil && group.style.Display == "table-header-group"})
+			head:        group != nil && group.style.Display == "table-header-group",
+			breakBefore: r.style.BreakBefore, breakAfter: r.style.BreakAfter, keepNext: r.style.KeepNext})
 	}
 	for _, c := range b.children {
 		if c.kind == kindRow {
@@ -53,7 +57,14 @@ func (e *engine) table(b *box) *table {
 		for _, r := range c.children {
 			addRow(dst, r, c)
 		}
+		if n := len(c.children); n > 0 {
+			rows := (*dst)[len(*dst)-n:]
+			rows[0].breakBefore = rows[0].breakBefore || c.style.BreakBefore
+			rows[n-1].breakAfter = rows[n-1].breakAfter || c.style.BreakAfter
+			rows[n-1].keepNext = rows[n-1].keepNext || c.style.KeepNext
+		}
 	}
+	t.heads = len(head)
 	t.rows = append(append(head, body...), foot...)
 	t.grid = make([][]*box, len(t.rows))
 	for r := range t.rows {
@@ -311,11 +322,10 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		}
 	}
 	var headH float64
-	heads := 0
+	heads := t.heads
 	for r, row := range t.rows {
 		if row.head {
 			headH += geo[r].h + gap
-			heads++
 		}
 	}
 	draw := func(r int, y float64) float64 {
@@ -378,14 +388,22 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		return end
 	}
 
+	// next returns the start of the row after r, which ends at y.
+	next := func(r int, y float64) float64 {
+		if r+1 < len(t.rows) && t.rows[r].breakAfter {
+			return e.nextPage(y)
+		}
+		return y + gap
+	}
+
 	y += gap
 	for r, row := range t.rows {
+		if r < row.last && row.breakAfter || r > row.first && row.breakBefore {
+			e.problems.add("a page break between rows that are joined by rowspan is not supported")
+		}
 		if r > row.first {
 			// Rows that are joined by a cell stay together.
-			if row.box.style.BreakBefore {
-				e.problems.add("a page break between rows that are joined by rowspan is not supported")
-			}
-			y = draw(r, y) + gap
+			y = next(r, draw(r, y))
 			continue
 		}
 		need := height(r, row.last)
@@ -399,8 +417,8 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 					row.last-r+1, shorten(collapse(boxText(row.box))))
 			}
 		}
-		if next := row.last + 1; next < len(t.rows) && t.rows[row.last].box.style.KeepNext {
-			need += gap + height(next, t.rows[next].last)
+		if n := row.last + 1; n < len(t.rows) && t.rows[row.last].keepNext {
+			need += gap + height(n, t.rows[n].last)
 		}
 		if r == 0 && heads > 0 && len(t.rows) > heads {
 			// Keep the header with the first row.
@@ -408,7 +426,7 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 				need = math.Max(need, with)
 			}
 		}
-		if row.box.style.BreakBefore {
+		if row.breakBefore && r > 0 && r != heads { // else see breakBefore
 			y = e.nextPage(y)
 		}
 		missingLine := false
@@ -428,7 +446,7 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 			}
 		}
 		at := y
-		y = draw(r, y) + gap
+		y = next(r, draw(r, y))
 		if missingLine && b.style.Collapse {
 			// The line above this row was drawn on the previous page.
 			for _, c := range row.cells {
@@ -441,6 +459,31 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 		}
 	}
 	return y
+}
+
+// breakBefore reports whether a block has to start on a new page. A break before
+// the first row of a table comes before the table, together with the header.
+func (e *engine) breakBefore(b *box) bool {
+	if b.kind == kindTable {
+		t := e.table(b)
+		for _, r := range []int{0, t.heads} {
+			if r < len(t.rows) && t.rows[r].breakBefore {
+				return true
+			}
+		}
+	}
+	return b.style.BreakBefore
+}
+
+// breakAfter reports whether a page has to end after a block. A break after the
+// last row of a table comes after the table.
+func (e *engine) breakAfter(b *box) bool {
+	if b.kind == kindTable {
+		if rows := e.table(b).rows; len(rows) > 0 && rows[len(rows)-1].breakAfter {
+			return true
+		}
+	}
+	return b.style.BreakAfter
 }
 
 // boxText returns the text in a box.

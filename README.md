@@ -100,7 +100,8 @@ What it supports:
   variants, `box-sizing`, `display`
 - **Flexbox:** one row, with `gap`, `flex`, `justify-content` and `align-items`
 - **Tables:** `border-collapse`, `border-spacing`, repeated `<thead>`
-- **Pages:** `@page { size; margin }`, `break-before`, `break-after`, `break-inside`
+- **Pages:** `@page { size; margin }`, `break-inside`, and `break-before` and `break-after`, also on table rows and row
+  groups
 
 Not supported: grid, floats, positioning, wrapping flex rows, rounded corners, `calc()`, variables, SVG, and
 scripts that need shaping such as Arabic or Hindi. Images and style sheets must be local files or data URIs; nothing is
