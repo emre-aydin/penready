@@ -28,9 +28,9 @@ changes, also look at the PDFs in a real viewer.
 | `penready.go` | public API: `Convert`, `Options`, `Error` |
 | `internal/markup` | reports broken HTML that a parser would silently repair |
 | `internal/css` | parses style sheets and values |
-| `internal/fonts` | finds fonts and measures text |
+| `internal/fonts` | finds fonts and measures text; `subset.go` reduces a font to the characters in use |
 | `internal/layout` | HTML and CSS to drawing operations per page; `attrs.go` lists the allowed attributes |
-| `internal/pdf` | draws with fpdf, then adds links and form fields to its output; `file.go` writes the file |
+| `internal/pdf` | draws pages, links, form fields, fonts and images; `file.go` has the PDF syntax and writes the file |
 | `cmd/penready` | thin command line wrapper |
 | `testdata/pages` | test pages and reference images for `TestPages` |
 
@@ -48,8 +48,8 @@ changes, also look at the PDFs in a real viewer.
 ## Pitfalls
 
 - Layout works in points: 1 CSS px is 0.75 pt. The engine uses one endless page, and `paginate` cuts it into pages.
-- `internal/pdf/file.go` relies on how fpdf numbers and writes its objects, and fails if that changes. Run all tests after
-  an update of fpdf.
+- Text on the page is stored as glyph numbers of the font subset, not as characters. Only `ToUnicode` makes it possible to
+  search it, and e-signature platforms need that to find `data-anchor`.
 - `read_test.go` is a strict PDF reader for the tests. It knows only what penready writes, so a new kind of object may
   need an addition there.
 - The "on" state of check boxes must be named `Yes`. Apple's PDFKit loses the tick otherwise.

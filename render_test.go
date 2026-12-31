@@ -2,6 +2,7 @@ package penready
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -10,6 +11,8 @@ import (
 	"image/jpeg"
 	"io"
 	"math"
+	"slices"
+	"strings"
 
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
@@ -631,13 +634,12 @@ func (r *renderer) embeddedFont(d pdfDict) (*glyphs, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := sfnt.Parse(file)
+	f, err := sfnt.Parse(completeFont(file))
 	if err != nil {
 		return nil, err
 	}
-	gids, err := r.stream(cid["CIDToGIDMap"])
-	if err != nil {
-		return nil, err
+	if cid["CIDToGIDMap"] != pdfName("Identity") {
+		return nil, fmt.Errorf("the glyph map %v is not supported", cid["CIDToGIDMap"])
 	}
 	widths, err := r.widths(cid["W"])
 	if err != nil {
@@ -646,12 +648,10 @@ func (r *renderer) embeddedFont(d pdfDict) (*glyphs, error) {
 	return &glyphs{
 		font: f, twoByte: true,
 		gid: func(code int) (sfnt.GlyphIndex, error) {
-			if 2*code+1 < len(gids) {
-				if id := sfnt.GlyphIndex(gids[2*code])<<8 | sfnt.GlyphIndex(gids[2*code+1]); id != 0 {
-					return id, nil
-				}
+			if code == 0 || code >= f.NumGlyphs() {
+				return 0, errors.New("not in the embedded font")
 			}
-			return 0, errors.New("not in the embedded font")
+			return sfnt.GlyphIndex(code), nil
 		},
 		width: func(code int) (float64, error) {
 			w, ok := widths[code]
@@ -661,6 +661,43 @@ func (r *renderer) embeddedFont(d pdfDict) (*glyphs, error) {
 			return w / 1000, nil
 		},
 	}, nil
+}
+
+// completeFont adds the tables cmap and post to a TrueType file. Fonts in a PDF
+// do not need them, but the sfnt package does.
+func completeFont(file []byte) []byte {
+	type table struct {
+		tag  string
+		at   int
+		size int
+	}
+	const added = 2
+	count := int(binary.BigEndian.Uint16(file[4:]))
+	var tables []table
+	for i := range count {
+		e := file[12+16*i:]
+		at, size := binary.BigEndian.Uint32(e[8:]), binary.BigEndian.Uint32(e[12:])
+		tables = append(tables, table{string(e[:4]), int(at) + 16*added, int(size)})
+	}
+	body := bytes.Clone(file[12+16*count:])
+	add := func(tag string, data []byte) {
+		tables = append(tables, table{tag, 12 + 16*(count+added) + len(body), len(data)})
+		body = append(body, data...)
+	}
+	// One list of characters in format 6, which is empty.
+	add("cmap", []byte{0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 6, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0})
+	add("post", append([]byte{0, 3}, make([]byte, 30)...)) // version 3, without names
+	slices.SortFunc(tables, func(a, b table) int { return strings.Compare(a.tag, b.tag) })
+
+	out := bytes.Clone(file[:12])
+	binary.BigEndian.PutUint16(out[4:], uint16(len(tables)))
+	for _, t := range tables {
+		out = append(out, t.tag...)
+		for _, v := range []int{0, t.at, t.size} {
+			out = binary.BigEndian.AppendUint32(out, uint32(v))
+		}
+	}
+	return append(out, body...)
 }
 
 // widths reads the W array of a font: c [w1 w2 ...] or first last w.

@@ -279,7 +279,7 @@ func (e *engine) layout(b *box, x, y, w, minBottom float64) float64 {
 		if !s.Height.Auto {
 			h = math.Max(0, e.boxSize(s, s.Height, 0, e.edgesY(b))-e.edgesY(b))
 		}
-		if b.image.Data != nil {
+		if b.image.JPEG != nil || b.image.Pixels != nil {
 			e.ops = append(e.ops, Op{Kind: OpImage, X: ix, Y: iy, W: iw, H: h, Image: b.image})
 		}
 		end = iy + h

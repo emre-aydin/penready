@@ -3,11 +3,13 @@ package layout
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"  // register the decoder
 	_ "image/jpeg" // register the decoder
-	"image/png"
+	_ "image/png"  // register the decoder
 	"io/fs"
 	"net/url"
 	"path"
@@ -63,10 +65,11 @@ func (b *box) inline() bool {
 	}
 }
 
-// Image is a decoded picture. Data is PNG or JPEG.
+// Image is a picture. It has either the file, for JPEG, or the pixels.
 type Image struct {
-	Format        string
-	Data          []byte
+	JPEG          []byte
+	Colors        color.Model // of the JPEG file: gray, YCbCr or CMYK
+	Pixels        *image.NRGBA
 	Width, Height int
 }
 
@@ -676,8 +679,14 @@ func (b *builder) decode(src string) (*Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("only PNG, JPEG and GIF images are supported (%w)", err)
 	}
-	if format != "jpeg" {
-		// Re-encode, because the PDF writer does not support every variant.
+	if cfg.Width < 1 || cfg.Height < 1 {
+		return nil, errors.New("the image is empty")
+	}
+	img := &Image{Width: cfg.Width, Height: cfg.Height}
+	// PDF viewers can show JPEG files, but not all of them know those with RGB.
+	if format == "jpeg" && cfg.ColorModel != color.RGBAModel {
+		img.JPEG, img.Colors = data, cfg.ColorModel
+	} else {
 		pic, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, err
@@ -688,13 +697,9 @@ func (b *builder) decode(src string) (*Image, error) {
 				rgba.Set(x, y, pic.At(pic.Bounds().Min.X+x, pic.Bounds().Min.Y+y))
 			}
 		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, rgba); err != nil {
-			return nil, err
-		}
-		data, format = buf.Bytes(), "png"
+		img.Pixels = rgba
 	}
-	return &Image{Format: format, Data: data, Width: cfg.Width, Height: cfg.Height}, nil
+	return img, nil
 }
 
 // fieldName registers the name of a form field and checks it.

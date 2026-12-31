@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"html"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
 	"io"
 	"io/fs"
 	"os"
@@ -164,6 +168,133 @@ func TestLinksInTheDocument(t *testing.T) {
 	dest, _ := doc.array(link["Dest"])
 	if want := (pdfArray{doc.refs[1], pdfName("XYZ"), 0.0, 380.0, nil}); !reflect.DeepEqual(dest, want) {
 		t.Errorf("the link leads to %v, want %v", dest, want)
+	}
+}
+
+// pageText returns the text of a page as a viewer finds it when searching.
+func pageText(t *testing.T, doc *document, page pdfDict) string {
+	t.Helper()
+	r := &renderer{doc: doc}
+	tokens := func(o any) []any {
+		content, err := r.stream(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := scan(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	resources, _ := doc.dict(page["Resources"])
+	fonts, _ := doc.dict(resources["Font"])
+	var out strings.Builder
+	var chars map[string]string
+	var last [2]any
+	for _, tok := range tokens(page["Contents"]) {
+		switch tok {
+		case operator("Tf"):
+			font, _ := doc.dict(fonts[string(last[0].(pdfName))])
+			chars = map[string]string{}
+			list := false
+			code := ""
+			for _, tok := range tokens(font["ToUnicode"]) {
+				switch tok := tok.(type) {
+				case operator:
+					if tok == "beginbfchar" || tok == "endbfchar" {
+						list = tok == "beginbfchar"
+					}
+				case string:
+					if list && code == "" {
+						code = tok
+					} else if list {
+						chars[code] = str(t, "\xFE\xFF"+tok)
+						code = ""
+					}
+				}
+			}
+		case operator("Tj"):
+			text := last[1].(string)
+			for i := 0; i+1 < len(text); i += 2 {
+				c, ok := chars[text[i:i+2]]
+				if !ok {
+					t.Fatalf("code %x is not in the list", text[i:i+2])
+				}
+				out.WriteString(c)
+			}
+			out.WriteString("\n")
+		}
+		last[0], last[1] = last[1], tok
+	}
+	return out.String()
+}
+
+func TestTextCanBeFound(t *testing.T) {
+	var many strings.Builder // more than fit into one block of the list
+	for r := 'А'; r <= 'я'; r++ {
+		many.WriteRune(r)
+	}
+	for r := '!'; r <= '~'; r++ {
+		many.WriteRune(r)
+	}
+	src := `<p>İstanbul</p><p><b>Łódź</b></p><p style="font-size:4pt">` + html.EscapeString(many.String()) + `</p>
+		<div data-signature="customer" data-anchor="/sign-customer/"></div>`
+	doc := open(t, convert(t, src, nil))
+	got := pageText(t, doc, doc.pages[0])
+	for _, want := range []string{"İstanbul", "Łódź", many.String(), "/sign-customer/"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is not in the text %q", want, got)
+		}
+	}
+}
+
+func TestImageFormats(t *testing.T) {
+	pic := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	draw.Draw(pic, pic.Rect, image.NewUniform(color.RGBA{200, 100, 50, 255}), image.Point{}, draw.Src)
+	gray := image.NewGray(pic.Rect)
+	draw.Draw(gray, gray.Rect, image.NewUniform(color.Gray{90}), image.Point{}, draw.Src)
+	encode := func(img image.Image) []byte {
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 100}); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	// The same numbers, but the names of the channels say that they are RGB.
+	rgb := encode(pic)
+	frame := bytes.Index(rgb, []byte{0xFF, 0xC0})
+	scan := bytes.Index(rgb, []byte{0xFF, 0xDA})
+	for i, c := range []byte("RGB") {
+		rgb[frame+10+3*i] = c
+		rgb[scan+5+2*i] = c
+	}
+	files := fstest.MapFS{"ycc.jpg": {Data: encode(pic)}, "gray.jpg": {Data: encode(gray)}, "rgb.jpg": {Data: rgb}}
+	y, cb, cr := color.RGBToYCbCr(200, 100, 50)
+	for name, want := range map[string]struct {
+		filter, space pdfName
+		color         color.RGBA
+	}{
+		"ycc.jpg":  {"DCTDecode", "DeviceRGB", color.RGBA{200, 100, 50, 255}},
+		"gray.jpg": {"DCTDecode", "DeviceGray", color.RGBA{90, 90, 90, 255}},
+		"rgb.jpg":  {"FlateDecode", "DeviceRGB", color.RGBA{y, cb, cr, 255}},
+	} {
+		doc := open(t, convert(t, `<style>@page { size: 100pt 100pt; margin: 0 }</style>
+			<img src="`+name+`" style="display:block;width:100pt">`, files))
+		resources, _ := doc.dict(doc.pages[0]["Resources"])
+		images, _ := doc.dict(resources["XObject"])
+		for _, o := range images {
+			if s, _ := doc.stream(o); s.pdfDict["Filter"] != want.filter || s.pdfDict["ColorSpace"] != want.space {
+				t.Errorf("%s: %v", name, s.pdfDict)
+			}
+		}
+		pages, err := renderPages(doc, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := pages[0].RGBAAt(50, 50); len(images) != 1 ||
+			max(distance(c.R, want.color.R), distance(c.G, want.color.G), distance(c.B, want.color.B)) > 3 {
+			t.Errorf("%s: %d images with the color %v, want %v", name, len(images), c, want.color)
+		}
 	}
 }
 

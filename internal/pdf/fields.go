@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"codeberg.org/go-pdf/fpdf"
 	"golang.org/x/text/encoding/charmap"
 
 	"github.com/emre-aydin/penready/internal/css"
@@ -54,12 +53,28 @@ var extraCodes = func() map[rune]byte {
 	return m
 }()
 
-// likeCodes has a letter of the same width for the code of each extra letter.
-var likeCodes = func() (codes [256]byte) {
+// helvetica has the width of each code at size 1000, or 0 if it is not used.
+var helvetica = func() (widths [256]float64) {
+	copy(widths[32:], []float64{ // 16 characters per line, in the order of Windows-1252
+		278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+		556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+		1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+		667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+		333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+		556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 350,
+		556, 350, 222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 350, 611, 350,
+		350, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 350, 500, 667,
+		278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333,
+		400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611,
+		667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278,
+		722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611,
+		556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278,
+		556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
+	})
 	for _, g := range extraGlyphs {
-		codes[extraCodes[g.r]] = g.like
+		widths[extraCodes[g.r]] = widths[g.like]
 	}
-	return codes
+	return widths
 }()
 
 func encode(s string) ([]byte, error) {
@@ -84,12 +99,12 @@ func rgb(c css.Color) string {
 
 type form struct {
 	*file
-	metrics *fpdf.Fpdf // for the widths of Helvetica
-	font    ref
-	pageH   float64
-	fields  []string // references
-	radios  map[string]*radioGroup
-	annots  map[int][]string // references for each page
+	pages  []ref
+	font   ref
+	pageH  float64
+	fields []string // references
+	radios map[string]*radioGroup
+	annots map[int][]string // references for each page
 }
 
 // radioGroup is the field that a group of radio buttons belongs to.
@@ -100,11 +115,11 @@ type radioGroup struct {
 	kids  []string // references
 }
 
-// addFields adds form fields to a file. It returns the references of their
-// annotations for each page.
-func addFields(file *file, pageH float64, fields []placed) (map[int][]string, error) {
+// addFields adds form fields to a file. It returns the form and the references
+// of the annotations for each page.
+func addFields(file *file, pages []ref, pageH float64, fields []placed) (acroForm string, annots map[int][]string, err error) {
 	f := &form{
-		file: file, metrics: fpdf.New("P", "pt", "A4", ""), pageH: pageH,
+		file: file, pages: pages, pageH: pageH,
 		radios: map[string]*radioGroup{}, annots: map[int][]string{},
 	}
 
@@ -118,19 +133,13 @@ func addFields(file *file, pageH float64, fields []placed) (map[int][]string, er
 		differences = append(differences, name(g.name))
 		next++
 	}
-	// Without widths, Acrobat draws the extra letters on top of each other.
-	widths := make([]float64, 256)
-	for c := range widths {
-		if c >= 32 || likeCodes[byte(c)] != 0 {
-			widths[c] = f.width([]byte{byte(c)}, 1000)
-		}
-	}
 	descriptor := f.add(dict{
 		"Type": "/FontDescriptor", "FontName": "/Helvetica", "Flags": "32", "FontBBox": "[-166 -225 1000 931]",
 		"ItalicAngle": "0", "Ascent": "718", "Descent": "-207", "CapHeight": "718", "StemV": "88",
 	}.String())
+	// Without widths, Acrobat draws the extra letters on top of each other.
 	f.font = f.add(dict{
-		"FirstChar": "0", "LastChar": "255", "Widths": numbers(widths...), "FontDescriptor": descriptor.String(),
+		"FirstChar": "0", "LastChar": "255", "Widths": array(numbers(helvetica[:]...)), "FontDescriptor": descriptor.String(),
 		"Type": "/Font", "Subtype": "/Type1", "BaseFont": "/Helvetica",
 		"Encoding": dict{
 			"Type": "/Encoding", "BaseEncoding": "/WinAnsiEncoding", "Differences": array(differences...),
@@ -140,41 +149,36 @@ func addFields(file *file, pageH float64, fields []placed) (map[int][]string, er
 
 	for _, fd := range fields {
 		if err := f.addField(fd); err != nil {
-			return nil, fmt.Errorf("field %q: %w", fd.Name, err)
+			return "", nil, fmt.Errorf("field %q: %w", fd.Name, err)
 		}
 	}
 	for _, g := range f.radios {
 		g.dict["Ff"] = strconv.Itoa(g.flags)
 		g.dict["Kids"] = array(g.kids...)
-		f.objects[g.ref-1] = []byte(g.dict.String())
+		f.set(g.ref, g.dict.String())
 	}
 	// SigFlags is left out: it is optional, and some tools take it as a sign
 	// that the document has already been signed.
-	acro := dict{
+	return dict{
 		"Fields": array(f.fields...),
 		"DA":     literal("/Helv 10 Tf 0 g"),
 		"DR":     dict{"Font": dict{"Helv": f.font.String(), "ZaDb": dingbat.String()}.String()}.String(),
-	}
-	if err := f.extend(f.root, "Catalog", dict{"AcroForm": acro.String()}); err != nil {
-		return nil, fmt.Errorf("pdf: %w", err)
-	}
-	return f.annots, nil
+	}.String(), f.annots, nil
 }
 
 // appearance adds the drawing of a field with the given size.
 func (f *form) appearance(w, h float64, content string) string {
-	d := dict{
-		"Type": "/XObject", "Subtype": "/Form", "BBox": numbers(0, 0, w, h), "Length": strconv.Itoa(len(content)),
+	return f.stream(dict{
+		"Type": "/XObject", "Subtype": "/Form", "BBox": array(numbers(0, 0, w, h)),
 		"Resources": dict{"Font": dict{"Helv": f.font.String()}.String()}.String(),
-	}
-	return f.add(d.String() + "\nstream\n" + content + "\nendstream").String()
+	}, []byte(content)).String()
 }
 
 func (f *form) addField(fd placed) error {
 	y := f.pageH - fd.y - fd.h
 	d := dict{
-		"Type": "/Annot", "Subtype": "/Widget", "F": "4", "P": page(fd.page).String(),
-		"Rect": numbers(fd.x, y, fd.x+fd.w, y+fd.h),
+		"Type": "/Annot", "Subtype": "/Widget", "F": "4", "P": f.pages[fd.page-1].String(),
+		"Rect": array(numbers(fd.x, y, fd.x+fd.w, y+fd.h)),
 	}
 	if fd.Label != "" {
 		d["TU"] = text(fd.Label)
@@ -191,7 +195,7 @@ func (f *form) addField(fd placed) error {
 		group, ok := f.radios[fd.Name]
 		if !ok {
 			group = &radioGroup{
-				ref:   f.add(""), // written after the last button
+				ref:   f.reserve(), // written after the last button
 				dict:  dict{"FT": "/Btn", "T": text(fd.Name), "V": "/Off"},
 				flags: flagRadio | flagNoOff,
 			}
@@ -274,7 +278,7 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 
 	var content strings.Builder
 	fmt.Fprintf(&content, "/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style)
-	lines, err := f.wrap(shown, fd)
+	lines, err := wrap(shown, fd)
 	if err != nil {
 		return 0, err
 	}
@@ -287,7 +291,7 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 	for _, ln := range lines {
 		x := 2.0
 		if quad != 0 {
-			x = (fd.w - f.width(ln, size)) * float64(quad) / 2
+			x = (fd.w - width(ln, size)) * float64(quad) / 2
 			if quad == 2 {
 				x -= 2
 			}
@@ -300,18 +304,14 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 }
 
 // width returns the width of encoded text in Helvetica.
-func (f *form) width(b []byte, size float64) float64 {
-	b = bytes.Clone(b)
-	for i, c := range b {
-		if like := likeCodes[c]; like != 0 {
-			b[i] = like
-		}
+func width(b []byte, size float64) (w float64) {
+	for _, c := range b {
+		w += helvetica[c]
 	}
-	f.metrics.SetFont("Helvetica", "", size)
-	return f.metrics.GetStringWidth(string(b))
+	return w * size / 1000
 }
 
-func (f *form) wrap(s string, fd placed) ([][]byte, error) {
+func wrap(s string, fd placed) ([][]byte, error) {
 	enc, err := encode(s)
 	if err != nil || len(enc) == 0 {
 		return nil, err
@@ -327,7 +327,7 @@ func (f *form) wrap(s string, fd placed) ([][]byte, error) {
 			if i > 0 {
 				next = append(append(bytes.Clone(cur), ' '), word...)
 			}
-			if i > 0 && f.width(next, fd.FontSize) > fd.w-4 {
+			if i > 0 && width(next, fd.FontSize) > fd.w-4 {
 				lines = append(lines, cur)
 				next = word
 			}
@@ -347,12 +347,7 @@ func (f *form) button(d, field dict, fd placed) {
 	if fd.Type == layout.FieldRadio {
 		symbol = "l"
 		r := math.Min(w, h) * 0.27
-		k := r * 0.5523
-		cx, cy := w/2, h/2
-		on = fmt.Sprintf("q %s rg %.3f %.3f m %.3f %.3f %.3f %.3f %.3f %.3f c %.3f %.3f %.3f %.3f %.3f %.3f c "+
-			"%.3f %.3f %.3f %.3f %.3f %.3f c %.3f %.3f %.3f %.3f %.3f %.3f c f Q", color,
-			cx+r, cy, cx+r, cy+k, cx+k, cy+r, cx, cy+r, cx-k, cy+r, cx-r, cy+k, cx-r, cy,
-			cx-r, cy-k, cx-k, cy-r, cx, cy-r, cx+k, cy-r, cx+r, cy-k, cx+r, cy)
+		on = fmt.Sprintf("q %s rg %s f Q", color, circle(w/2, h/2, r))
 	} else {
 		symbol = "4"
 		on = fmt.Sprintf("q %s RG %.3f w 1 J 1 j %.3f %.3f m %.3f %.3f l %.3f %.3f l S Q", color,

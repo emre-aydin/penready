@@ -2,8 +2,8 @@ package pdf
 
 import (
 	"bytes"
+	"compress/zlib"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,9 +13,6 @@ import (
 	"strings"
 	"unicode/utf16"
 )
-
-// This file adds objects to a PDF file from fpdf. It relies on how fpdf writes
-// files, and reports an error if something is not as expected.
 
 // dict is a PDF dictionary. The keys are plain names without the slash; the
 // values are in PDF syntax, as returned by name, text, array and so on.
@@ -36,13 +33,13 @@ func (d dict) String() string {
 
 func array(items ...string) string { return "[" + strings.Join(items, " ") + "]" }
 
-// numbers returns an array of numbers.
+// numbers returns numbers with spaces in between.
 func numbers(values ...float64) string {
 	items := make([]string, len(values))
 	for i, v := range values {
 		items[i] = strconv.FormatFloat(math.Round(v*1e4)/1e4, 'f', -1, 64)
 	}
-	return array(items...)
+	return strings.Join(items, " ")
 }
 
 // name returns a PDF name. Special characters are written as #xx.
@@ -89,80 +86,31 @@ type file struct {
 	root, info ref
 }
 
-// parse splits a file from fpdf into its objects.
-func parse(data []byte) (*file, error) {
-	bad := errors.New("unexpected output of fpdf")
-	at := bytes.LastIndex(data, []byte("\nxref\n")) + 1
-	if at == 0 {
-		return nil, bad
-	}
-	var count, size int
-	table := data[at:]
-	if _, err := fmt.Sscanf(string(table[:min(len(table), 40)]), "xref\n0 %d\n", &count); err != nil {
-		return nil, bad
-	}
-	lines := bytes.Split(table, []byte("\n"))
-	if count < 1 || len(lines) < count+2 {
-		return nil, bad
-	}
-	offsets := make([]int, count) // that of object 0 is not used
-	for i := 1; i < count; i++ {
-		if _, err := fmt.Sscanf(string(lines[i+2]), "%d 00000 n", &offsets[i]); err != nil {
-			return nil, bad
-		}
-	}
-	f := &file{objects: make([][]byte, count-1)}
-	trailer := string(bytes.Join(lines[count+2:], []byte("\n")))
-	if _, err := fmt.Sscanf(trailer, "trailer\n<<\n/Size %d\n/Root %d 0 R\n/Info %d 0 R\n>>", &size, &f.root, &f.info); err != nil ||
-		size != count {
-		return nil, bad
-	}
-
-	// The objects are not in the order of their numbers.
-	ends := append(slices.Sorted(slices.Values(offsets[1:])), at)
-	for i := 1; i < count; i++ {
-		next, _ := slices.BinarySearch(ends, offsets[i]+1)
-		if next == len(ends) {
-			return nil, bad
-		}
-		body, ok := bytes.CutPrefix(data[offsets[i]:ends[next]], fmt.Appendf(nil, "%d 0 obj\n", i))
-		if !ok {
-			return nil, bad
-		}
-		if body, ok = bytes.CutSuffix(body, []byte("\nendobj\n")); !ok {
-			return nil, bad
-		}
-		f.objects[i-1] = body
-	}
-	return f, nil
-}
-
 // add adds an object and returns its reference.
 func (f *file) add(body string) ref {
 	f.objects = append(f.objects, []byte(body))
 	return ref(len(f.objects))
 }
 
-// page returns the reference of a page, counted from 1. In files from fpdf,
-// the objects 1 and 2 are followed by a page and its content, the next page
-// and its content, and so on.
-func page(n int) ref { return ref(1 + 2*n) }
+// reserve returns the reference of an object that is set later.
+func (f *file) reserve() ref { return f.add("null") }
 
-// extend adds entries to a dictionary from fpdf, which must not have them yet.
-func (f *file) extend(r ref, typ string, entries dict) error {
-	if r < 1 || int(r) > len(f.objects) {
-		return fmt.Errorf("no object %d for %s", r, typ)
-	}
-	old := f.objects[r-1]
-	head := []byte("/Type " + name(typ) + "\n")
-	at := bytes.Index(old, head)
-	if at < 0 || string(bytes.TrimSpace(old[:at])) != "<<" {
-		return fmt.Errorf("object %d is not a %s", r, typ)
-	}
-	at += len(head)
-	added := strings.TrimSuffix(strings.TrimPrefix(entries.String(), "<<"), ">>") + "\n"
-	f.objects[r-1] = slices.Concat(old[:at], []byte(added), old[at:])
-	return nil
+func (f *file) set(r ref, body string) { f.objects[r-1] = []byte(body) }
+
+// stream adds a stream. It sets the length in d.
+func (f *file) stream(d dict, data []byte) ref {
+	d["Length"] = strconv.Itoa(len(data))
+	return f.add(d.String() + "\nstream\n" + string(data) + "\nendstream")
+}
+
+// compressed adds a stream and compresses it.
+func (f *file) compressed(d dict, data []byte) ref {
+	var b bytes.Buffer
+	z := zlib.NewWriter(&b)
+	_, _ = z.Write(data) // a bytes.Buffer never fails
+	_ = z.Close()
+	d["Filter"] = "/FlateDecode"
+	return f.stream(d, b.Bytes())
 }
 
 func (f *file) writeTo(w io.Writer) error {
