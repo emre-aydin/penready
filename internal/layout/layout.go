@@ -125,7 +125,7 @@ func Layout(src Source, set *fonts.Set) (*Document, error) {
 	}
 	b := &builder{
 		files: src.Files, fonts: set, problems: p, labels: map[string]string{}, names: map[string]FieldType{},
-		ids: map[string]bool{}, radios: map[string]bool{}, checked: map[string]bool{},
+		ids: map[string]bool{}, radios: map[string]bool{}, checked: map[string]bool{}, readOnly: map[string]bool{},
 		images: map[string]*Image{}, rootSize: 12,
 	}
 	b.addSheet(userAgentCSS, 0)

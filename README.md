@@ -30,7 +30,8 @@ returns a `*penready.Error` that lists all of them.
 
 > [!WARNING]
 > Do not convert HTML from people you do not trust. penready does not limit the size of the input, the number of pages or
-> the time and memory it needs, so a hostile document can overload your application. It can also show any image in
+> the time and memory it needs, so a hostile document can overload your application. Only images that have to be decoded
+> are limited, to 25 million pixels; JPEG photos are usually copied into the PDF as they are. It can also show any image in
 > `Files`. Data that you insert into your own templates must be escaped, for example with `html/template`.
 
 [examples](examples) has a quote and an order form to start from.
@@ -45,7 +46,8 @@ returns a `*penready.Error` that lists all of them.
 | `<select>` | drop-down list |
 | any element with `data-signature="name"` | empty signature field |
 
-- Every field needs a unique `name`; radio buttons of a group share one.
+- Every field needs a unique `name`; radio buttons of a group share one. `readonly` and `disabled` must be on all buttons
+  of a group or on none, because PDF can only make the whole group read-only.
 - `value`, `checked`, `selected`, `required`, `readonly`, `disabled` and `maxlength` work as in HTML. The label of a
   field becomes its tooltip.
 - A ticked checkbox has the PDF value `Yes`; its HTML `value` becomes the export value.
@@ -99,7 +101,7 @@ What it supports:
 - **Boxes:** `margin`, `padding`, solid `border`, `background-color`, `width`, `height`, their `min-` and `max-width`
   variants, `box-sizing`, `display`
 - **Flexbox:** one row, with `gap`, `flex`, `justify-content` and `align-items`
-- **Tables:** `border-collapse`, `border-spacing`, repeated `<thead>`
+- **Tables:** `border-collapse`, `border-spacing`, repeated `<thead>` (without form fields when it is repeated)
 - **Pages:** `@page { size; margin }`, `break-before`, `break-after`, `break-inside`, also on table rows and row groups
 
 Not supported: grid, floats, positioning, wrapping flex rows, rounded corners, `calc()`, variables, SVG, and

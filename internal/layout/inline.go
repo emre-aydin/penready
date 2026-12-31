@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/emre-aydin/penready/internal/css"
 	"github.com/emre-aydin/penready/internal/fonts"
 )
 
@@ -17,6 +18,7 @@ type piece struct {
 	atom  *box
 	id    string // target of links; no content
 	w     float64
+	bg    css.Color // of the inline elements around the text
 
 	space bool // collapsible space
 	brk   bool // forced line break
@@ -50,26 +52,35 @@ func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\
 // pieces flattens inline boxes. Runs of white space become one space piece.
 func (e *engine) pieces(boxes []*box) []piece {
 	var out []piece
-	var walk func(*box)
-	walk = func(b *box) {
+	var walk func(b *box, bg css.Color)
+	walk = func(b *box, bg css.Color) {
 		if b.id != "" && b.kind == kindInline {
 			out = append(out, piece{id: b.id, style: b.style})
 		}
 		switch b.kind {
 		case kindText:
+			from := len(out)
 			e.textPieces(b, &out)
+			for i := range out[from:] {
+				out[from+i].bg = bg
+			}
 		case kindBreak:
 			out = append(out, piece{brk: true, style: b.style, face: e.face(b.style)})
 		case kindInline:
+			// Backgrounds are not inherited, but they lie behind the
+			// contents of an element, also behind nested elements.
+			if !b.style.Background.Transparent {
+				bg = b.style.Background
+			}
 			for _, c := range b.children {
-				walk(c)
+				walk(c, bg)
 			}
 		default:
 			out = append(out, piece{atom: b, style: b.style, href: b.href})
 		}
 	}
 	for _, b := range boxes {
-		walk(b)
+		walk(b, css.Transparent)
 	}
 	return out
 }
@@ -408,7 +419,7 @@ func (e *engine) placeLine(ln line, parent *Style, x, base, w float64) {
 		j := i
 		for ; j < len(ln.pieces); j++ {
 			q := ln.pieces[j]
-			if q.atom != nil || q.id != "" || q.style != p.style || q.href != p.href {
+			if q.atom != nil || q.id != "" || q.style != p.style || q.href != p.href || q.bg != p.bg {
 				break
 			}
 			if stretch > 0 && j > i && (q.space || ln.pieces[j-1].space) {
@@ -445,8 +456,8 @@ func (e *engine) drawText(p piece, parent *Style, text string, x, base, w float6
 	_, _, shift := e.extent(p, parent)
 	base -= shift
 	asc, desc := p.face.Ascent*size, p.face.Descent*size
-	if s != parent && !s.Background.Transparent {
-		e.ops = append(e.ops, Op{Kind: OpRect, X: x, Y: base - asc, W: w, H: asc + desc, Color: s.Background})
+	if !p.bg.Transparent {
+		e.ops = append(e.ops, Op{Kind: OpRect, X: x, Y: base - asc, W: w, H: asc + desc, Color: p.bg})
 	}
 	e.ops = append(e.ops, Op{Kind: OpText, X: x, Y: base, W: w, Text: text, Face: p.face, Size: size, Color: s.Color})
 	line := func(y float64) {

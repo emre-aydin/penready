@@ -1,8 +1,14 @@
 package layout
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"image"
+	"image/png"
 	"math"
 	"slices"
 	"strings"
@@ -568,27 +574,28 @@ func TestProblemsAreReported(t *testing.T) {
 		`<table style="width:100pt"><tr><td><input name="a" style="width:90pt"><td>x</table>`:          `"a" is wider than its table cell`,
 		`<table><tr><td style="max-width:50pt"><input name="a" style="width:300pt"><td><input name="b" style="width:300pt"></table>`:      `field "a" overlaps the field "b"`,
 		`<div style="display:flex;width:100pt"><div style="width:50pt;flex-shrink:0"><input name="a" style="width:80pt"></div>text</div>`: `field "a" overlaps the text "text"`,
-		`<a href="#nope">x</a>`:                                 "no target",
-		`<span data-page-number></span>`:                        "page numbers",
-		`<div data-page-footer><input name="a"></div>x`:         "repeated",
-		`<table bgcolor="red"><tr><td>x</table>`:                "use CSS",
-		`<style>@page { size: 10px }</style>x`:                  "@page size",
-		`<div data-signature="s">text</div>`:                    "must be empty",
-		`<p foo="1">x`:                                          `attribute "foo" on <p>`,
-		`<p onclick="x()">x`:                                    `"onclick"`,
-		`<div data-signatur="s"></div>x`:                        `did you mean "data-signature"`,
-		`<div data-singature="s"></div>x`:                       `did you mean "data-signature"`, //nolint:misspell // on purpose
-		`<div data-sign="s"></div>x`:                            `unknown attribute "data-sign"`,
-		`<div data-page-num></div>x`:                            `unknown attribute "data-page-num"`,
-		`<p data-anchor="/a/">x`:                                "data-anchor on <p> has no effect",
-		`<input name="a" pattern="x+">`:                         `"pattern"`,
-		`<select name=s><option disabled>x</select>`:            `"disabled" on <option>`,
-		`<style media="screen">p{}</style>x`:                    "media=",
-		`<p dir="rtl">x`:                                        `"dir"`,
-		`<p style="width:900pt;text-align:right">wide`:          `text "wide" runs off the right edge`,
-		`<div style="width:900pt;border:1pt solid red">x</div>`: "border or background runs off the right",
-		`<div data-signature="s" style="width:900pt"></div>`:    `field "s" runs off the right`,
-		`<style>p { width: 5 }</style>x`:                        "needs a unit",
+		`<a href="#nope">x</a>`:                                                       "no target",
+		`<span data-page-number></span>`:                                              "page numbers",
+		`<div data-page-footer><input name="a"></div>x`:                               "repeated",
+		`<table bgcolor="red"><tr><td>x</table>`:                                      "use CSS",
+		`<style>@page { size: 10px }</style>x`:                                        "@page size",
+		`<div data-signature="s">text</div>`:                                          "must be empty",
+		`<p foo="1">x`:                                                                `attribute "foo" on <p>`,
+		`<p onclick="x()">x`:                                                          `"onclick"`,
+		`<div data-signatur="s"></div>x`:                                              `did you mean "data-signature"`,
+		`<div data-singature="s"></div>x`:                                             `did you mean "data-signature"`, //nolint:misspell // on purpose
+		`<div data-sign="s"></div>x`:                                                  `unknown attribute "data-sign"`,
+		`<div data-page-num></div>x`:                                                  `unknown attribute "data-page-num"`,
+		`<p data-anchor="/a/">x`:                                                      "data-anchor on <p> has no effect",
+		`<input name="a" pattern="x+">`:                                               `"pattern"`,
+		`<select name=s><option disabled>x</select>`:                                  `"disabled" on <option>`,
+		`<style media="screen">p{}</style>x`:                                          "media=",
+		`<p dir="rtl">x`:                                                              `"dir"`,
+		`<p style="width:900pt;text-align:right">wide`:                                `text "wide" runs off the right edge`,
+		`<div style="width:900pt;border:1pt solid red">x</div>`:                       "border or background runs off the right",
+		`<div data-signature="s" style="width:900pt"></div>`:                          `field "s" runs off the right`,
+		`<style>p { width: 5 }</style>x`:                                              "needs a unit",
+		`<input type=radio name=r value=a><input type=radio name=r value=b disabled>`: `radio group "r" has buttons with and without readonly`,
 	} {
 		_, err := try(t, src)
 		var e *Error
@@ -624,5 +631,67 @@ func TestHarmlessAttributes(t *testing.T) {
 		<p hidden>secret</p><form action="/x" method="post"><input name="a" type="email" placeholder="p" autocomplete="off"></form>`)
 	if count(doc, 0, func(op Op) bool { return op.Text == "secret" }) > 0 {
 		t.Error("hidden content is shown")
+	}
+}
+
+func TestRepeatedTableHeader(t *testing.T) {
+	rows := strings.Repeat("<tr><td>row<br>row</td></tr>", 20)
+	doc := render(t, `<p><a href="#head">to the header</a></p><table><thead><tr id="head"><th>Head</th></tr></thead>`+
+		rows+`</table>`)
+	targets := 0
+	for page := range doc.Pages {
+		if n := count(doc, page, func(op Op) bool { return op.Kind == OpTarget && op.Ref == "head" }); n > 0 {
+			targets += n
+			if page != 0 {
+				t.Errorf("the link target is on page %d", page+1)
+			}
+		}
+	}
+	if targets != 1 {
+		t.Errorf("got %d link targets, want 1", targets)
+	}
+
+	_, err := try(t, `<style>@page { size: 200pt 200pt; margin: 0 }</style>
+		<table><thead><tr><th><input name="a"></th></tr></thead>`+strings.Repeat("<tr><td>row<br>row</td></tr>", 20)+`</table>`)
+	if err == nil || !strings.Contains(err.Error(), `the field "a" is in a table header that is repeated`) {
+		t.Errorf("got %v", err)
+	}
+	// A header that is not repeated may have fields.
+	if _, err := try(t, `<table><thead><tr><th><input name="a"></th></tr></thead><tr><td>x</td></tr></table>`); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestHugeImage(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	// Claim 10000 x 10000 pixels in the header, which is all that is read.
+	data := buf.Bytes()
+	ihdr := data[8+8 : 8+8+13]
+	binary.BigEndian.PutUint32(ihdr, 10000)
+	binary.BigEndian.PutUint32(ihdr[4:], 10000)
+	binary.BigEndian.PutUint32(data[8+8+13:], crc32.ChecksumIEEE(data[8+4:8+8+13]))
+	_, err := try(t, `<img src="data:image/png;base64,`+base64.StdEncoding.EncodeToString(data)+`">`)
+	if err == nil || !strings.Contains(err.Error(), "10000 x 10000 pixels, more than the limit") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestBackgroundOfNestedInlineElements(t *testing.T) {
+	doc := render(t, `<p><mark>very <b>important</b></mark> plain</p>`)
+	yellow := css.Color{R: 255, G: 255}
+	behind := func(text string) bool {
+		_, op := find(t, doc, text)
+		return count(doc, 0, func(r Op) bool {
+			return r.Kind == OpRect && r.Color == yellow && r.X <= op.X+0.05 && r.X+r.W >= op.X+op.W-0.05
+		}) > 0
+	}
+	if !behind("very") || !behind("important") {
+		t.Error("the text in <mark> is not all highlighted")
+	}
+	if behind("plain") {
+		t.Error("the text after <mark> is highlighted")
 	}
 }

@@ -214,6 +214,7 @@ type builder struct {
 	names    map[string]FieldType
 	radios   map[string]bool // group and value of each button
 	checked  map[string]bool // groups with a checked button
+	readOnly map[string]bool // whether the buttons of a radio group are read-only
 	page     []css.Declaration
 	rootSize float64
 	header   *box
@@ -782,6 +783,10 @@ func (b *builder) img(n *html.Node, bx *box) {
 	}
 }
 
+// maxPixels is the largest image that is decoded. JPEG files that are copied
+// into the PDF as they are have no limit.
+const maxPixels = 25_000_000
+
 func (b *builder) decode(src string) (*Image, error) {
 	data, err := b.load(src)
 	if err != nil {
@@ -805,6 +810,11 @@ func (b *builder) decode(src string) (*Image, error) {
 	if format == "jpeg" && cfg.ColorModel != color.RGBAModel {
 		img.JPEG, img.Colors = data, cfg.ColorModel
 	} else {
+		// A small file can describe a huge image, which would need all memory.
+		if int64(cfg.Width)*int64(cfg.Height) > maxPixels {
+			return nil, fmt.Errorf("the image has %d x %d pixels, more than the limit of %d million; make it smaller",
+				cfg.Width, cfg.Height, maxPixels/1_000_000)
+		}
 		pic, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, err
@@ -991,6 +1001,12 @@ func (b *builder) control(n *html.Node, bx *box) bool {
 			}
 			b.checked[f.Name] = true
 		}
+		// PDF can only make the whole group read-only.
+		if old, ok := b.readOnly[f.Name]; ok && old != f.ReadOnly {
+			b.problems.add("radio group %q has buttons with and without readonly or disabled, "+
+				"PDF can only make the whole group read-only", f.Name)
+		}
+		b.readOnly[f.Name] = f.ReadOnly
 	}
 	if (f.Type == FieldRadio || f.Type == FieldCheckbox) && f.Value == "Off" {
 		b.problems.add("the value \"Off\" of field %q is reserved in PDF", f.Name)

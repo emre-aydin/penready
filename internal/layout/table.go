@@ -483,9 +483,11 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 			}
 			if r > 0 && !row.head && (e.page(y) > before || e.offset(y) <= eps) {
 				if repeat {
+					from := len(e.ops)
 					for h := range heads {
 						y = draw(h, y) + gap
 					}
+					e.repeatedHeader(from)
 				} else {
 					missingLine = true
 				}
@@ -506,6 +508,24 @@ func (e *engine) layoutTable(b *box, x, y, w float64) float64 {
 	}
 	e.lead = gap + start
 	return y
+}
+
+// repeatedHeader checks the operations from index from on, which draw a table
+// header again on a new page. Fields cannot be repeated, because each name may
+// be used only once, and links must lead to the first copy of an id.
+func (e *engine) repeatedHeader(from int) {
+	kept := e.ops[:from]
+	for _, op := range e.ops[from:] {
+		switch op.Kind {
+		case OpField:
+			e.problems.add("the field %q is in a table header that is repeated on the next page, which is not supported",
+				op.Field.Name)
+		case OpTarget:
+			continue
+		}
+		kept = append(kept, op)
+	}
+	e.ops = kept
 }
 
 // breakBefore reports whether a block has to start on a new page. A break before
