@@ -347,7 +347,7 @@ func TestValuesFitTheirFields(t *testing.T) {
 			t.Errorf("%s\n  got %v, want %q", src, err, want)
 		}
 	}
-	_, err := try(t, `<input name="a" value="漢"><input name="b" style="width:20pt" value="`+words+`">`)
+	_, err := try(t, `<input name="a" style="width:20pt" value="abcdef"><input name="b" style="width:20pt" value="`+words+`">`)
 	var e *Error
 	if !errors.As(err, &e) || len(e.Problems) != 2 {
 		t.Errorf("want both problems, got %v", err)
@@ -382,6 +382,12 @@ func TestProblemsAreReported(t *testing.T) {
 		`<a href="javascript:alert(1)">x</a>`:                "javascript: is not supported",
 		`<a href="htps://example.com">x</a>`:                 "htps: is not supported",
 		`<p id="a">x<p id="a">y`:                             `id "a" is used more than once`,
+		`<textarea name="a" maxlength="2">abc</textarea>`:    "has 3 characters, more than maxlength=2",
+		`<select name="a"><option>x<option>漢</select>`:       `field "a": character`,
+		`<div data-signature="s" data-anchor=" "></div>`:     `data-anchor on <div data-signature="s"> is empty`,
+		`<input name="a" data-anchor="漢">`:                   `data-anchor on <input name="a">: font`,
+		`<input name="a" size="x">`:                          `size="x"`,
+		`<textarea name="a" rows="0"></textarea>`:            `rows="0"`,
 		`<ol start="x"><li>y</ol>`:                           `start="x"`,
 		`<input type=radio name=r value=a checked><input type=radio name=r value=b checked>`:                                              `"r" has more than one checked button`,
 		`<table style="width:100pt"><tr><td><input name="a" style="width:90pt"><td>x</table>`:                                             `"a" is wider than its table cell`,
@@ -415,10 +421,11 @@ func TestProblemsAreReported(t *testing.T) {
 			t.Errorf("%s\n  got %v, want %q", src, err, want)
 		}
 	}
-	_, err := try(t, `<video></video><p style="float:left">x<canvas></canvas>`)
+	_, err := try(t, `<video></video><p style="float:left">x<canvas></canvas><input name="a" value="漢">
+		<input name="b" value="abc" maxlength="2"><div data-signature="s" data-anchor="漢"></div>`)
 	var e *Error
-	if !errors.As(err, &e) || len(e.Problems) != 3 {
-		t.Errorf("want all 3 problems, got %v", err)
+	if !errors.As(err, &e) || len(e.Problems) != 6 {
+		t.Errorf("want all 6 problems, got %v", err)
 	}
 }
 

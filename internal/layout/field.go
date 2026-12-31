@@ -25,10 +25,7 @@ func (e *engine) fieldWidth(b *box) float64 {
 		for _, o := range f.Options {
 			w = math.Max(w, e.textWidth(face, size, o.Label)*1.05)
 			// The field itself uses Helvetica.
-			label, err := fonts.EncodeHelvetica(o.Label)
-			if err != nil {
-				e.problems.add("field %q: %v", f.Name, err)
-			}
+			label, _ := fonts.EncodeHelvetica(o.Label) // already checked
 			w = math.Max(w, fonts.HelveticaWidth(label, size))
 		}
 		return w + arrowWidth
@@ -110,11 +107,7 @@ func checkValues(doc *Document, p *problems) {
 					}
 				}
 			}
-			lines, err := fonts.FieldLines(shown, f.Multiline, f.FontSize, op.W)
-			if err != nil {
-				p.add("field %q: %v", f.Name, err)
-				continue
-			}
+			lines, _ := fonts.FieldLines(shown, f.Multiline, f.FontSize, op.W) // the characters were already checked
 			// Empty lines at the end do not matter.
 			for len(lines) > 0 && len(bytes.TrimSpace(lines[len(lines)-1])) == 0 {
 				lines = lines[:len(lines)-1]

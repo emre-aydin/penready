@@ -58,11 +58,11 @@ func Convert(w io.Writer, r io.Reader, opts Options) error {
 		return err
 	}
 	if !utf8.Valid(src) {
-		return fmt.Errorf("html: the input is not valid UTF-8")
+		return &Error{[]string{"html: the input is not valid UTF-8"}}
 	}
 	root, err := html.Parse(bytes.NewReader(src))
 	if err != nil {
-		return fmt.Errorf("html: %w", err)
+		return &Error{[]string{err.Error()}} // for example, too many nested elements
 	}
 	doc, err := layout.Layout(layout.Source{
 		Root: root, Files: opts.Files, Problems: markup.Check(src, root),

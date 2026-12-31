@@ -49,9 +49,6 @@ func Write(w io.Writer, doc *layout.Document, set *fonts.Set) error {
 				return fmt.Errorf("pdf: %w", err)
 			}
 			if op.Kind == layout.OpField && op.Field.Anchor != "" {
-				if _, err := anchorFace.Width(op.Field.Anchor); err != nil {
-					return fmt.Errorf("data-anchor of %q: %w", op.Field.Name, err)
-				}
 				// E-signature platforms search the text of the page for this
 				// string. It is there, but too small and too white to be seen.
 				d.text(layout.Op{X: op.X, Y: op.Y + op.H - 1, Text: op.Field.Anchor, Face: anchorFace, Size: 1,

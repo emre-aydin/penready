@@ -429,10 +429,13 @@ func TestConcurrentUse(t *testing.T) {
 }
 
 func TestNothingIsWrittenOnError(t *testing.T) {
-	for _, src := range []string{"<video></video>", "\xff\xfe", `<input name="a" value="漢">`, `<input name="a" value="abc" maxlength="2">`} {
+	for _, src := range []string{"<video></video>", "\xff\xfe", `<input name="a" value="漢">`, `<input name="a" value="abc" maxlength="2">`,
+		`<input name="a" data-anchor="漢">`, strings.Repeat("<div>", 5000) + strings.Repeat("</div>", 5000)} {
 		var buf bytes.Buffer
-		if err := Convert(&buf, strings.NewReader(src), Options{}); err == nil || buf.Len() > 0 {
-			t.Errorf("%q: error %v, %d bytes", src, err, buf.Len())
+		err := Convert(&buf, strings.NewReader(src), Options{})
+		var e *Error
+		if !errors.As(err, &e) || buf.Len() > 0 {
+			t.Errorf("%.40q: error %v, %d bytes", src, err, buf.Len())
 		}
 	}
 }
@@ -443,15 +446,21 @@ func FuzzConvert(f *testing.F) {
 	f.Add(`<div style="display:inline-block;max-width:0">long words</div><select name=s><option>1</select><pre>a	b</pre>`)
 	f.Add(`<table style="border-collapse:collapse"><thead><tr><th>h</thead><tr style="height:900pt"><td>x</table>`)
 	f.Add("<A\x00>")
+	f.Add(`<input name=a value=abc maxlength=2 data-anchor=/a/><div data-signature=s data-anchor=/s/></div>`)
 	f.Fuzz(func(t *testing.T, src string) {
 		if strings.Contains(src, "src") || strings.Contains(src, "link") {
 			return // no file access
 		}
 		var buf bytes.Buffer
-		if Convert(&buf, strings.NewReader(src), Options{}) == nil {
-			if _, err := readPDF(buf.Bytes()); err != nil {
-				t.Fatalf("the PDF is not valid: %v", err)
+		if err := Convert(&buf, strings.NewReader(src), Options{}); err != nil {
+			var e *Error
+			if !errors.As(err, &e) {
+				t.Fatalf("not reported as a problem: %v", err)
 			}
+			return
+		}
+		if _, err := readPDF(buf.Bytes()); err != nil {
+			t.Fatalf("the PDF is not valid: %v", err)
 		}
 	})
 }

@@ -124,7 +124,7 @@ func Layout(src Source, set *fonts.Set) (*Document, error) {
 		p.add("%s", msg)
 	}
 	b := &builder{
-		files: src.Files, problems: p, labels: map[string]string{}, names: map[string]FieldType{},
+		files: src.Files, fonts: set, problems: p, labels: map[string]string{}, names: map[string]FieldType{},
 		ids: map[string]bool{}, radios: map[string]bool{}, checked: map[string]bool{},
 		images: map[string]*Image{}, rootSize: 12,
 	}

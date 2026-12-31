@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"github.com/emre-aydin/penready/internal/css"
+	"github.com/emre-aydin/penready/internal/fonts"
 )
 
 type kind int
@@ -202,6 +203,7 @@ type Source struct {
 
 type builder struct {
 	files    fs.FS
+	fonts    *fonts.Set
 	rules    []rule
 	problems *problems
 	labels   map[string]string // text of <label for=...>
@@ -429,6 +431,8 @@ func describe(n *html.Node) string {
 		s += " id=" + strconv.Quote(id)
 	} else if name := attr(n, "name"); name != "" {
 		s += " name=" + strconv.Quote(name)
+	} else if name := attr(n, "data-signature"); name != "" {
+		s += " data-signature=" + strconv.Quote(name)
 	}
 	return "<" + s + ">"
 }
@@ -784,12 +788,33 @@ func (b *builder) signature(n *html.Node, bx *box, name string) {
 	b.fieldName(n, name, FieldSignature)
 	bx.kind = kindField
 	bx.field = &Field{
-		Type: FieldSignature, Name: name, Label: b.label(n), Anchor: attr(n, "data-anchor"),
+		Type: FieldSignature, Name: name, Label: b.label(n), Anchor: b.anchor(n),
 		Color: bx.style.Color, FontSize: bx.style.FontSize,
 	}
 	if n.FirstChild != nil && strings.TrimSpace(textOf(n)) != "" {
 		b.problems.add("the signature placeholder %q must be empty", name)
 	}
+}
+
+// anchor returns the hidden text for e-signature platforms. It is written in
+// the default font.
+func (b *builder) anchor(n *html.Node) string {
+	v, ok := lookup(n, "data-anchor")
+	if !ok {
+		return ""
+	}
+	if strings.TrimSpace(v) == "" {
+		b.problems.add("data-anchor on %s is empty", describe(n))
+		return ""
+	}
+	face, err := b.fonts.Find([]string{fonts.DefaultFamily}, false, false)
+	if err == nil {
+		_, err = face.Width(v)
+	}
+	if err != nil {
+		b.problems.add("data-anchor on %s: %v", describe(n), err)
+	}
+	return v
 }
 
 func (b *builder) label(n *html.Node) string {
@@ -822,7 +847,7 @@ func (b *builder) control(n *html.Node, bx *box) bool {
 	f := &Field{
 		Name: attr(n, "name"), Value: attr(n, "value"), Label: b.label(n),
 		Required: has(n, "required"), ReadOnly: has(n, "readonly") || has(n, "disabled"),
-		Anchor: attr(n, "data-anchor"), FontSize: s.FontSize, Color: s.Color, Align: s.Align,
+		Anchor: b.anchor(n), FontSize: s.FontSize, Color: s.Color, Align: s.Align,
 	}
 	if f.Name == "" {
 		f.Name = attr(n, "id")
@@ -836,10 +861,16 @@ func (b *builder) control(n *html.Node, bx *box) bool {
 		f.MaxLength = m
 	}
 	size := func(key string, fallback int) int {
-		if v, err := strconv.Atoi(attr(n, key)); err == nil && v > 0 {
-			return v
+		s := attr(n, key)
+		if s == "" {
+			return fallback
 		}
-		return fallback
+		v, err := strconv.Atoi(s)
+		if err != nil || v < 1 {
+			b.problems.add("%s=%q on %s is not valid", key, s, describe(n))
+			return fallback
+		}
+		return v
 	}
 
 	switch n.Data {
@@ -876,6 +907,23 @@ func (b *builder) control(n *html.Node, bx *box) bool {
 			b.problems.add("<input type=%q> is not supported", t)
 			return false
 		}
+	}
+	if f.Type == FieldText || f.Type == FieldSelect {
+		shown := []string{f.Value}
+		if f.Type == FieldSelect {
+			shown = nil
+			for _, o := range f.Options {
+				shown = append(shown, o.Label)
+			}
+		}
+		for _, s := range shown {
+			if _, err := fonts.EncodeHelvetica(s); err != nil {
+				b.problems.add("field %q: %v", f.Name, err)
+			}
+		}
+	}
+	if n := len([]rune(f.Value)); f.MaxLength > 0 && n > f.MaxLength {
+		b.problems.add("the value of field %q has %d characters, more than maxlength=%d", f.Name, n, f.MaxLength)
 	}
 	if f.Password && f.Value != "" {
 		b.problems.add("password field %q must not have a value, it would be readable in the PDF", f.Name)

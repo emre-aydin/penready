@@ -190,9 +190,6 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 	}
 	if fd.MaxLength > 0 {
 		d["MaxLen"] = strconv.Itoa(fd.MaxLength)
-		if n := len([]rune(fd.Value)); n > fd.MaxLength {
-			return 0, fmt.Errorf("the value has %d characters, more than maxlength=%d", n, fd.MaxLength)
-		}
 	}
 	if fd.Value != "" {
 		d["V"] = text(fd.Value)
