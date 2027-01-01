@@ -31,6 +31,7 @@ func Write(w io.Writer, doc *layout.Document, set *fonts.Set) error {
 	d := &drawer{
 		file: f, height: doc.Height,
 		fonts: map[*fonts.Face]*embedded{}, images: map[*layout.Image]picture{}, targets: map[string]target{},
+		fieldFace: set.Field(),
 	}
 	for range doc.Pages {
 		d.pages = append(d.pages, f.reserve())
@@ -131,7 +132,7 @@ func (d *drawer) interactive(catalog dict, pages []dict) error {
 	var fields map[int][]string
 	if len(d.fields) > 0 {
 		var err error
-		if catalog["AcroForm"], fields, err = addFields(d.file, d.pages, d.height, d.fields); err != nil {
+		if catalog["AcroForm"], fields, err = addFields(d.file, d.pages, d.height, d.fields, func() *embedded { return d.font(d.fieldFace) }); err != nil {
 			return err
 		}
 	}
@@ -177,6 +178,7 @@ type drawer struct {
 	links       []link
 	targets     map[string]target
 	fields      []placed
+	fieldFace   *fonts.Face // draws the values of form fields
 }
 
 // printf adds a line to the content of the page.
@@ -188,14 +190,20 @@ func (d *drawer) text(op layout.Op) {
 	if op.Text == "" {
 		return
 	}
-	e, ok := d.fonts[op.Face]
-	if !ok {
-		e = &embedded{ref: d.reserve(), face: op.Face, codes: map[rune]int{}}
-		d.fonts[op.Face] = e
-		d.fontList = append(d.fontList, e)
-	}
+	e := d.font(op.Face)
 	d.printf("%s rg BT %s %s Tf %s Td %s Tj ET",
 		rgb(op.Color), name(op.Face.ID), numbers(op.Size), numbers(op.X, d.height-op.Y), e.encode(op.Text))
+}
+
+// font returns the embedded font for a face, and adds it on first use.
+func (d *drawer) font(face *fonts.Face) *embedded {
+	e, ok := d.fonts[face]
+	if !ok {
+		e = &embedded{ref: d.reserve(), face: face, codes: map[rune]int{}}
+		d.fonts[face] = e
+		d.fontList = append(d.fontList, e)
+	}
+	return e
 }
 
 // circle returns the path of a circle, made of four curves.

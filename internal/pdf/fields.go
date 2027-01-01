@@ -29,7 +29,8 @@ func rgb(c css.Color) string {
 type form struct {
 	*file
 	pages  []ref
-	font   ref
+	font   ref              // Helvetica, for typing
+	value  func() *embedded // draws the values in the file
 	pageH  float64
 	fields []string // references
 	radios map[string]*radioGroup
@@ -46,9 +47,9 @@ type radioGroup struct {
 
 // addFields adds form fields to a file. It returns the form and the references
 // of the annotations for each page.
-func addFields(file *file, pages []ref, pageH float64, fields []placed) (acroForm string, annots map[int][]string, err error) {
+func addFields(file *file, pages []ref, pageH float64, fields []placed, value func() *embedded) (acroForm string, annots map[int][]string, err error) {
 	f := &form{
-		file: file, pages: pages, pageH: pageH,
+		file: file, pages: pages, pageH: pageH, value: value,
 		radios: map[string]*radioGroup{}, annots: map[int][]string{},
 	}
 
@@ -95,12 +96,14 @@ func addFields(file *file, pages []ref, pageH float64, fields []placed) (acroFor
 	}.String(), f.annots, nil
 }
 
-// appearance adds the drawing of a field with the given size.
-func (f *form) appearance(w, h float64, content string) string {
-	return f.stream(dict{
-		"Type": "/XObject", "Subtype": "/Form", "BBox": array(numbers(0, 0, w, h)),
-		"Resources": dict{"Font": dict{"Helv": f.font.String()}.String()}.String(),
-	}, []byte(content)).String()
+// appearance adds the drawing of a field with the given size. font is the font
+// it uses, or nil.
+func (f *form) appearance(w, h float64, content string, font *embedded) string {
+	d := dict{"Type": "/XObject", "Subtype": "/Form", "BBox": array(numbers(0, 0, w, h))}
+	if font != nil {
+		d["Resources"] = dict{"Font": dict{font.face.ID: font.String()}.String()}.String()
+	}
+	return f.stream(d, []byte(content)).String()
 }
 
 func (f *form) addField(fd placed) error {
@@ -199,11 +202,15 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 	if quad != 0 {
 		d["Q"] = strconv.Itoa(quad)
 	}
-	style := fmt.Sprintf("/Helv %.2f Tf %s rg", fd.FontSize, rgb(fd.Color))
-	d["DA"] = literal(style)
+	d["DA"] = literal(fmt.Sprintf("/Helv %.2f Tf %s rg", fd.FontSize, rgb(fd.Color)))
 
+	// The value is drawn with an embedded font that has the widths of
+	// Helvetica. With the Helvetica of the viewer, DocuSign and Poppler leave
+	// out İ, because their replacement fonts do not know the name Idot.
+	font := f.value()
 	var content strings.Builder
-	fmt.Fprintf(&content, "/Tx BMC q 1 1 %.2f %.2f re W n BT %s ", fd.w-2, fd.h-2, style)
+	fmt.Fprintf(&content, "/Tx BMC q 1 1 %.2f %.2f re W n BT %s %.2f Tf %s rg ",
+		fd.w-2, fd.h-2, name(font.face.ID), fd.FontSize, rgb(fd.Color))
 	lines, err := fonts.FieldLines(shown, fd.Multiline, fd.FontSize, fd.w)
 	if err != nil {
 		return 0, err
@@ -222,10 +229,10 @@ func (f *form) textField(d dict, fd placed) (flags int, err error) {
 				x -= fonts.FieldPadding
 			}
 		}
-		fmt.Fprintf(&content, "1 0 0 1 %.2f %.2f Tm <%X> Tj ", x, y, ln)
+		fmt.Fprintf(&content, "1 0 0 1 %.2f %.2f Tm %s Tj ", x, y, font.encode(fonts.DecodeHelvetica(ln)))
 		y -= lead
 	}
-	d["AP"] = dict{"N": f.appearance(fd.w, fd.h, content.String()+"ET Q EMC")}.String()
+	d["AP"] = dict{"N": f.appearance(fd.w, fd.h, content.String()+"ET Q EMC", font)}.String()
 	return flags, nil
 }
 
@@ -254,7 +261,7 @@ func (f *form) button(d, field dict, fd placed) {
 		}
 		field["V"] = "/Off"
 	}
-	d["AP"] = dict{"N": dict{state: f.appearance(w, h, on), "Off": f.appearance(w, h, "q Q")}.String()}.String()
+	d["AP"] = dict{"N": dict{state: f.appearance(w, h, on, nil), "Off": f.appearance(w, h, "q Q", nil)}.String()}.String()
 	d["MK"] = dict{"CA": literal(symbol)}.String()
 	d["DA"] = literal("/ZaDb 0 Tf " + color + " rg")
 	d["AS"] = "/Off"

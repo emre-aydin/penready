@@ -18,8 +18,7 @@ go run ./cmd/penready examples/order-form.html       # writes examples/order-for
 
 `TestPages` compares the examples and `testdata/pages/*.html` with reference images. It only knows that a page has
 changed, not that it is right: look at every new reference image before you keep it. The images come from a small PDF
-renderer in `render_test.go`, which shows text in fields in the Go font instead of Helvetica. After larger drawing
-changes, also look at the PDFs in a real viewer.
+renderer in `render_test.go`. After larger drawing changes, also look at the PDFs in a real viewer.
 
 ## Structure
 
@@ -55,9 +54,11 @@ changes, also look at the PDFs in a real viewer.
 - The "on" state of check boxes must be named `Yes`. Apple's PDFKit loses the tick otherwise.
 - Acrobat needs `Widths` for the Helvetica of the form fields, or the extra letters overlap. It also knows `İ` only as
   `Idot`. PDFKit hides both mistakes.
-- Poppler's `pdftoppm` leaves out `İ` in form fields, because Ubuntu's Helvetica substitute does not know `Idot`. This is
-  accepted: Papers, Chrome and Firefox show it. Do not build the letter from `I` and a dot: Firefox reads the value of a
-  field from the drawn text.
+- The values in the file are drawn with an embedded subset of Liberation Sans, which has the widths of Helvetica. With the
+  Helvetica of the viewer, DocuSign and Poppler leave out `İ`, because their replacement fonts do not know `Idot`. Text
+  that people type still uses Helvetica, so fields stay limited to the characters of `EncodeHelvetica`, and the fit checks
+  measure with Helvetica's widths. Do not build `İ` from `I` and a dot: Firefox reads the value of a field from the
+  drawn text.
 - `SigFlags` is left out on purpose, because some tools take it as a sign that the document is already signed.
 
 ## Git

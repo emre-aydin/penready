@@ -157,6 +157,21 @@ type renderer struct {
 // renderPages draws all pages of a PDF with the given number of pixels per point.
 func renderPages(doc *document, scale float64) ([]*image.RGBA, error) {
 	r := &renderer{doc: doc, fonts: map[pdfRef]*glyphs{}}
+	if doc.root["AcroForm"] != nil {
+		// Nothing in the file is drawn with the Helvetica of the form, but
+		// viewers use it while somebody types, so it must be valid.
+		form, err := doc.dict(doc.root["AcroForm"])
+		if err != nil {
+			return nil, err
+		}
+		dr, err := doc.dict(form["DR"])
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.font(dr, "Helv"); err != nil {
+			return nil, fmt.Errorf("form font: %w", err)
+		}
+	}
 	var out []*image.RGBA
 	for i, page := range doc.pages {
 		content, err := r.stream(page["Contents"])

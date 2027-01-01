@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/go-fonts/liberation/liberationsansregular"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gobolditalic"
@@ -44,7 +45,15 @@ type Face struct {
 // Set is a collection of faces. It is not safe for concurrent use.
 type Set struct {
 	families map[string][]*Face
+	field    *Face
 	n        int
+}
+
+// Field returns the face that draws the values of form fields. Liberation Sans
+// has the widths of Helvetica, which viewers use while somebody types, but
+// unlike the Helvetica of a viewer it is embedded, so no letter goes missing.
+func (s *Set) Field() *Face {
+	return s.field
 }
 
 // NewSet returns a set with the bundled fonts.
@@ -64,24 +73,18 @@ func NewSet() (*Set, error) {
 			return nil, err
 		}
 	}
+	var err error
+	if s.field, err = s.newFace("Liberation Sans", false, false, liberationsansregular.TTF); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
 func (s *Set) add(family string, bold, italic bool, data []byte) error {
-	f, err := sfnt.Parse(data)
+	face, err := s.newFace(family, bold, italic, data)
 	if err != nil {
 		return err
 	}
-	face := &Face{Family: family, Bold: bold, Italic: italic, Data: data, font: f, advances: map[rune]float64{}}
-	upem := fixed.I(int(f.UnitsPerEm()))
-	m, err := f.Metrics(&face.buf, upem, font.HintingNone)
-	if err != nil {
-		return err
-	}
-	face.Ascent = float64(m.Ascent) / float64(upem)
-	face.Descent = float64(m.Descent) / float64(upem)
-	s.n++
-	face.ID = fmt.Sprintf("f%d", s.n)
 	key := strings.ToLower(family)
 	// A later font with the same style replaces an earlier one.
 	kept := s.families[key][:0]
@@ -92,6 +95,24 @@ func (s *Set) add(family string, bold, italic bool, data []byte) error {
 	}
 	s.families[key] = append(kept, face)
 	return nil
+}
+
+func (s *Set) newFace(family string, bold, italic bool, data []byte) (*Face, error) {
+	f, err := sfnt.Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	face := &Face{Family: family, Bold: bold, Italic: italic, Data: data, font: f, advances: map[rune]float64{}}
+	upem := fixed.I(int(f.UnitsPerEm()))
+	m, err := f.Metrics(&face.buf, upem, font.HintingNone)
+	if err != nil {
+		return nil, err
+	}
+	face.Ascent = float64(m.Ascent) / float64(upem)
+	face.Descent = float64(m.Descent) / float64(upem)
+	s.n++
+	face.ID = fmt.Sprintf("f%d", s.n)
+	return face, nil
 }
 
 // AddFS adds all TrueType fonts in the root of fsys.

@@ -3,6 +3,7 @@ package fonts
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"golang.org/x/text/encoding/charmap"
 )
@@ -90,6 +91,23 @@ func EncodeHelvetica(s string) ([]byte, error) {
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// DecodeHelvetica returns the characters of codes from EncodeHelvetica.
+func DecodeHelvetica(b []byte) string {
+	var s strings.Builder
+	for _, c := range b {
+		if c > 0 && c < 32 && c != '\n' {
+			for _, g := range HelveticaExtras {
+				if g.Code == c {
+					s.WriteRune(g.Rune)
+				}
+			}
+			continue
+		}
+		s.WriteRune(charmap.Windows1252.DecodeByte(c))
+	}
+	return s.String()
 }
 
 // HelveticaWidth returns the width of encoded text.
