@@ -127,6 +127,9 @@ without an error. In a flex row, set `break-inside` on the container; it has no 
 The [Go fonts](https://go.dev/blog/go-fonts) are built in as `sans-serif` and `monospace`. Add your own TrueType fonts
 with `Options.Fonts` and use them by family name.
 
+The values of form fields are drawn with Liberation Sans, which has the letter widths of Helvetica. A small part of it is
+embedded in each PDF with fields, and the whole font is built into programs that use penready.
+
 ## Command line
 
 A small command wraps the library, which is handy for trying out templates:
@@ -155,3 +158,7 @@ writes them to a PDF file, together with the links and form fields.
 ## License
 
 [MIT](LICENSE)
+
+The built-in fonts have their own licenses: the Go fonts a [BSD license](https://go.dev/LICENSE), and Liberation Sans
+the [SIL Open Font License 1.1](https://github.com/go-fonts/liberation/blob/main/LICENSE-SIL). If you distribute a
+program that uses penready, include these licenses with it.
