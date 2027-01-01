@@ -66,3 +66,13 @@ renderer in `render_test.go`. After larger drawing changes, also look at the PDF
 - Always work on `main`. Do not create branches or pull requests; commit and push directly to `main`.
 - Never commit PDFs.
 - Commit or push only when asked. Do not add AI tools as authors or co-authors.
+
+## Releases
+
+- Release only when asked. Tag the pushed commit on `main` with the next version (lightweight tag, such as `v0.2.2`:
+  patch for fixes, minor for new features) and push the tag. `.github/workflows/release.yml` then runs the linter and
+  the tests, builds the binaries and publishes the release with notes that GitHub generates.
+- Those notes are only a link to the changes. After the workflow has finished, always replace them with notes for users
+  (`gh release edit vX.Y.Z --notes-file FILE`), without being asked: what is fixed or new and what it means for callers,
+  under headings such as "Fixed", "Added" and "Good to know" (changed output, new dependencies, licenses). Keep the
+  "Full Changelog" link at the end.
