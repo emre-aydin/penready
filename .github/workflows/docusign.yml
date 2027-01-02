@@ -1,0 +1,46 @@
+name: DocuSign
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "penready.go"
+      - "docusign_test.go"
+      - "internal/pdf/**"
+      - "internal/fonts/**"
+      - "internal/layout/field.go"
+      - "internal/layout/box.go"
+      - "examples/**"
+      - ".github/workflows/docusign.yml"
+  schedule:
+    # Weekly run catches DocuSign-side changes and keeps the developer account active.
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  docusign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0 # same as in mise.toml
+          args: --build-tags=docusign
+          skip-cache: true
+      - name: Run DocuSign integration tests
+        env:
+          DOCUSIGN_INTEGRATION_KEY: ${{ secrets.DOCUSIGN_INTEGRATION_KEY }}
+          DOCUSIGN_USER_ID: ${{ secrets.DOCUSIGN_USER_ID }}
+          DOCUSIGN_ACCOUNT_ID: ${{ secrets.DOCUSIGN_ACCOUNT_ID }}
+          DOCUSIGN_PRIVATE_KEY: ${{ secrets.DOCUSIGN_PRIVATE_KEY }}
+        run: go test -v -race -tags docusign -run TestDocuSign .
