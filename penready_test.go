@@ -430,6 +430,8 @@ func TestConcurrentUse(t *testing.T) {
 
 func TestNothingIsWrittenOnError(t *testing.T) {
 	for _, src := range []string{"<video></video>", "\xff\xfe", `<input name="a" value="漢">`, `<input name="a" value="abc" maxlength="2">`,
+		`<input name="a" value="a&#10;b">`, `<input name="a" value="a&#x7f;b">`, `<p style="line-height:inf">a</p>`,
+		`<div style="display:flex"><div style="flex:inf">a</div><div style="flex:1">b</div></div>`,
 		`<input name="a" data-anchor="漢">`, strings.Repeat("<div>", 5000) + strings.Repeat("</div>", 5000)} {
 		var buf bytes.Buffer
 		err := Convert(&buf, strings.NewReader(src), Options{})
@@ -449,6 +451,9 @@ func FuzzConvert(f *testing.F) {
 	f.Add(`<table><thead><tr><th rowspan=2>a<th colspan=2>b<tr><th>c<th>d<tbody><tr><td>e<td rowspan=2 colspan=2>f<tr><td>g</table>`)
 	f.Add(`<table style="border-collapse:collapse"><tr style="height:400pt"><td rowspan=2>a<td>b<tr style="height:300pt"><td>c</table>`)
 	f.Add(`<input name=a value=abc maxlength=2 data-anchor=/a/><div data-signature=s data-anchor=/s/></div>`)
+	f.Add(`<p style="margin:0;line-height:0.5"><mark>hi</mark><a href="https://example.com">x</a><span id="a">y</span></p>`)
+	f.Add(`<p style="line-height:inf">a</p><div style="display:flex"><div style="flex:inf">a</div><div style="flex:nan">b</div></div>`)
+	f.Add(`<input name="a" value="a&#10;b"><input name="b" value="a&#x7f;b">`)
 	f.Fuzz(func(t *testing.T, src string) {
 		if strings.Contains(src, "src") || strings.Contains(src, "link") {
 			return // no file access

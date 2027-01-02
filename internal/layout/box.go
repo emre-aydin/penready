@@ -773,7 +773,7 @@ func (b *builder) img(n *html.Node, bx *box) {
 		dst  *css.Length
 	}{{"width", &bx.style.Width}, {"height", &bx.style.Height}} {
 		if v := attr(n, dim.name); v != "" && dim.dst.Auto {
-			px, err := strconv.ParseFloat(v, 64)
+			px, err := css.ParseFloat(v)
 			if err != nil || px <= 0 {
 				b.problems.add("%s=%q on <img> is not valid", dim.name, v)
 				continue
@@ -978,6 +978,9 @@ func (b *builder) control(n *html.Node, bx *box) bool {
 			}
 		}
 		for _, s := range shown {
+			if !f.Multiline && strings.ContainsRune(s, '\n') {
+				b.problems.add("field %q: a line break is not supported in a single-line field", f.Name)
+			}
 			if _, err := fonts.EncodeHelvetica(s); err != nil {
 				b.problems.add("field %q: %v", f.Name, err)
 			}

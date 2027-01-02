@@ -45,9 +45,14 @@ func TestValues(t *testing.T) {
 			t.Errorf("%s: got %v, %v", in, l, err)
 		}
 	}
-	for _, in := range []string{"5", "1vw", "calc(1px + 2px)", "", "px"} {
+	for _, in := range []string{"5", "1vw", "calc(1px + 2px)", "", "px", "inf", "nan", "1e308in", "1e6in"} {
 		if _, err := ParseLength(in, 10, 12); err == nil {
 			t.Errorf("%q: no error", in)
+		}
+	}
+	for _, in := range []string{"inf", "+inf", "-inf", "nan", "1e308", "1e7", ""} {
+		if _, err := ParseFloat(in); err == nil {
+			t.Errorf("ParseFloat(%q): no error", in)
 		}
 	}
 	for _, in := range []string{"#fff", "#FFFFFF", "white", "rgb(255, 255, 255)"} {

@@ -2,6 +2,7 @@ package css
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -86,6 +87,19 @@ var units = map[string]float64{
 	"px": 0.75, "pt": 1, "pc": 12, "in": 72, "cm": 72 / 2.54, "mm": 72 / 25.4,
 }
 
+// maxNumber bounds parsed CSS numbers so that arithmetic and pagination cannot
+// overflow to infinity or NaN.
+const maxNumber = 1e6
+
+// ParseFloat parses a finite CSS number.
+func ParseFloat(s string) (float64, error) {
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || math.Abs(n) > maxNumber {
+		return 0, fmt.Errorf("number %q is not supported", s)
+	}
+	return n, nil
+}
+
 // ParseLength parses a length. em and rem are the font sizes, in points, that
 // relative units refer to.
 func ParseLength(s string, em, rem float64) (Length, error) {
@@ -97,10 +111,11 @@ func ParseLength(s string, em, rem float64) (Length, error) {
 	for i > 0 && (v[i-1] == '%' || v[i-1] >= 'a' && v[i-1] <= 'z') {
 		i--
 	}
-	n, err := strconv.ParseFloat(v[:i], 64)
+	n, err := ParseFloat(v[:i])
 	if err != nil {
 		return Length{}, fmt.Errorf("length %q is not supported", s)
 	}
+	var out Length
 	switch unit := v[i:]; unit {
 	case "":
 		if n == 0 {
@@ -108,15 +123,20 @@ func ParseLength(s string, em, rem float64) (Length, error) {
 		}
 		return Length{}, fmt.Errorf("length %q needs a unit", s)
 	case "%":
-		return Length{Value: n, Percent: true}, nil
+		out = Length{Value: n, Percent: true}
 	case "em":
-		return Pt(n * em), nil
+		out = Pt(n * em)
 	case "rem":
-		return Pt(n * rem), nil
+		out = Pt(n * rem)
 	default:
-		if f, ok := units[unit]; ok {
-			return Pt(n * f), nil
+		f, ok := units[unit]
+		if !ok {
+			return Length{}, fmt.Errorf("length %q is not supported", s)
 		}
+		out = Pt(n * f)
 	}
-	return Length{}, fmt.Errorf("length %q is not supported", s)
+	if math.IsNaN(out.Value) || math.IsInf(out.Value, 0) || math.Abs(out.Value) > maxNumber {
+		return Length{}, fmt.Errorf("length %q is not supported", s)
+	}
+	return out, nil
 }

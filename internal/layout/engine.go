@@ -83,7 +83,7 @@ func (e *engine) page(y float64) int {
 	if !e.paged {
 		return 0
 	}
-	return int(math.Floor((y + eps) / e.pageH))
+	return max(0, int(math.Floor((y+eps)/e.pageH)))
 }
 
 func (e *engine) offset(y float64) float64 { return y - float64(e.page(y))*e.pageH }

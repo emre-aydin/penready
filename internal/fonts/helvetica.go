@@ -85,7 +85,7 @@ func EncodeHelvetica(s string) ([]byte, error) {
 			continue
 		}
 		c, ok := charmap.Windows1252.EncodeRune(r)
-		if !ok || r < 32 && r != '\n' {
+		if !ok || r < 32 && r != '\n' || r == 127 {
 			return nil, fmt.Errorf("character %q (U+%04X) is not supported in form fields", r, r)
 		}
 		out = append(out, c)
@@ -135,6 +135,9 @@ func FieldLines(s string, multiline bool, size, width float64) ([][]byte, error)
 		return nil, err
 	}
 	if !multiline {
+		if bytes.IndexByte(enc, '\n') >= 0 {
+			return nil, fmt.Errorf("a line break is not supported in a single-line field")
+		}
 		return [][]byte{enc}, nil
 	}
 	var lines [][]byte

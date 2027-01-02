@@ -294,10 +294,11 @@ func (s *Style) apply(d css.Declaration, parentSize, rootSize float64) error {
 		if err != nil {
 			return err
 		}
-		if l.Auto || l.Value <= 0 {
+		size := l.Resolve(parentSize, 0)
+		if l.Auto || size <= 0 || size > 1e6 {
 			return unsupported()
 		}
-		s.FontSize = l.Resolve(parentSize, 0)
+		s.FontSize = size
 		return nil
 	case "font-weight":
 		switch v {
@@ -324,7 +325,10 @@ func (s *Style) apply(d css.Declaration, parentSize, rootSize float64) error {
 			s.LineFactor, s.LineAbsolute = 0, 0
 			return nil
 		}
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+		if f, err := css.ParseFloat(v); err == nil {
+			if f <= 0 || f*s.FontSize > 1e6 {
+				return unsupported()
+			}
 			s.LineFactor, s.LineAbsolute = f, 0
 			return nil
 		}
@@ -332,10 +336,11 @@ func (s *Style) apply(d css.Declaration, parentSize, rootSize float64) error {
 		if err != nil {
 			return err
 		}
-		if l.Auto || l.Value <= 0 {
+		h := l.Resolve(s.FontSize, 0)
+		if l.Auto || h <= 0 || h > 1e6 {
 			return unsupported()
 		}
-		s.LineFactor, s.LineAbsolute = 0, l.Resolve(s.FontSize, 0)
+		s.LineFactor, s.LineAbsolute = 0, h
 		return nil
 	case "text-align":
 		switch v {
@@ -411,7 +416,7 @@ func (s *Style) apply(d css.Declaration, parentSize, rootSize float64) error {
 	case "flex":
 		return s.applyFlex(v, length, unsupported)
 	case "flex-grow", "flex-shrink":
-		f, err := strconv.ParseFloat(v, 64)
+		f, err := css.ParseFloat(v)
 		if err != nil || f < 0 {
 			return unsupported()
 		}
@@ -492,7 +497,7 @@ func (s *Style) applyFlex(v string, length func(string) (css.Length, error), uns
 	}
 	grow, shrink, basis, numbers := 1.0, 1.0, css.Pt(0), 0
 	for f := range strings.FieldsSeq(v) {
-		if n, err := strconv.ParseFloat(f, 64); err == nil && numbers < 2 {
+		if n, err := css.ParseFloat(f); err == nil && numbers < 2 {
 			if n < 0 {
 				return unsupported()
 			}
